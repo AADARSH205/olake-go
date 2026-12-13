@@ -28,9 +28,10 @@ func mssqlTestConfig(t *testing.T, opts ...testutils.TestConfigOption) *testutil
 // excluded column and filter. It builds a new value on every call, so a suite can change its own copy.
 func mssqlStreamSettings() testutils.StreamSettings {
 	return testutils.StreamSettings{
-		CursorField:     "id_cursor:col_int",
-		PartitionRegex:  "/{id,identity}",
-		ExcludedColumns: []string{"excludedColumn"},
+		CursorField:           "id_cursor:col_int",
+		IcebergPartitionRegex: "/{id,identity}",
+		ParquetPartitionRegex: "/{id,null_id,}",
+		ExcludedColumns:       []string{"excludedColumn"},
 		FilterConfig: `{
                     "logical_operator": "And",
                     "conditions": [
@@ -71,20 +72,19 @@ func TestMSSQLDiscover(t *testing.T) {
 	mssqlBaseConfig(t).TestDiscover(t)
 }
 
-// mssqlSyncConfig adds to mssqlBaseConfig what the sync suites verify: the rows before and after the
-// update sync, and their destination types.
-func mssqlSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
+// mssqlSyncConfig adds to mssqlBaseConfig what the sync suites verify: the expected rows setRows sets, and the
+// destination types before and after the update sync.
+func mssqlSyncConfig(t *testing.T, setRows func(*testutils.TableSpec), opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := mssqlBaseConfig(t, opts...)
-	cfg.Tables[mssqlDefaultTableKey].ExpectedData = ExpectedMSSQLData
+	setRows(cfg.Tables[mssqlDefaultTableKey])
 	cfg.Tables[mssqlDefaultTableKey].DestinationDataTypeSchema = MSSQLToDestinationSchema
-	cfg.Tables[mssqlDefaultTableKey].ExpectedUpdatedData = ExpectedUpdatedMSSQLData
 	cfg.Tables[mssqlDefaultTableKey].UpdatedDestinationDataTypeSchema = MSSQLToDestinationSchema
 	return cfg
 }
 
 func TestMSSQLSync(t *testing.T) {
 	t.Parallel()
-	mssqlSyncConfig(t).TestSync(t)
+	mssqlSyncConfig(t, setMSSQLExpectedRows).TestSync(t)
 }
 
 // TestMSSQLDecimalSync partitions and filters on DECIMAL(18,2) and MONEY columns. The filter cases use the
@@ -94,17 +94,21 @@ func TestMSSQLDecimalSync(t *testing.T) {
 	testCases := []struct {
 		name      string
 		configure func(cfg *integration.TestHandler)
+		setRows   func(*testutils.TableSpec)
 	}{
 		{
-			name: "partition",
+			name:    "partition",
+			setRows: setMSSQLExpectedRows,
 			configure: func(cfg *integration.TestHandler) {
-				cfg.Tables[mssqlDefaultTableKey].PartitionRegex = "/{col_decimal,identity}"
+				cfg.Tables[mssqlDefaultTableKey].IcebergPartitionRegex = "/{col_decimal,identity}"
+				cfg.Tables[mssqlDefaultTableKey].ParquetPartitionRegex = "/{col_decimal,null_col_decimal,}"
 			},
 		},
 		{
 			// keeps only the filtered rows and the updated row the update phase asserts; the bound sits a
 			// ten-thousandth below the filtered value
-			name: "filter_inclusive",
+			name:    "filter_inclusive",
+			setRows: setMSSQLFilteredExpectedRows,
 			configure: func(cfg *integration.TestHandler) {
 				cfg.Tables[mssqlDefaultTableKey].CursorField = "col_cursor_decimal:id_cursor"
 				cfg.Tables[mssqlDefaultTableKey].FilterConfig = `{
@@ -122,13 +126,13 @@ func TestMSSQLDecimalSync(t *testing.T) {
                         }
                     ]
                 }`
-				cfg.Tables[mssqlDefaultTableKey].ExpectedData = ExpectedFilteredMSSQLData()
 			},
 		},
 		{
 			// drops the filtered rows; the updated row drops out too if its 19 digit MONEY filter value rounds
 			// through a double
-			name: "filter_exclusive",
+			name:    "filter_exclusive",
+			setRows: setMSSQLExpectedRows,
 			configure: func(cfg *integration.TestHandler) {
 				cfg.Tables[mssqlDefaultTableKey].CursorField = "col_cursor_decimal:id_cursor"
 				cfg.Tables[mssqlDefaultTableKey].FilterConfig = `{
@@ -152,7 +156,7 @@ func TestMSSQLDecimalSync(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := mssqlSyncConfig(t)
+			cfg := mssqlSyncConfig(t, tc.setRows)
 			tc.configure(cfg)
 			cfg.TestCommonSync(t)
 			if !testutils.KeepTestData() {
@@ -165,7 +169,7 @@ func TestMSSQLDecimalSync(t *testing.T) {
 func TestMSSQL2PC(t *testing.T) {
 	t.Parallel()
 	cfg := mssqlBaseConfig(t)
-	cfg.Tables[mssqlDefaultTableKey].ExpectedData = ExpectedMSSQLData
+	setMSSQL2PCExpectedRows(cfg.Tables[mssqlDefaultTableKey])
 	cfg.Tables[mssqlDefaultTableKey].DestinationDataTypeSchema = MSSQLToDestinationSchema
 	cfg.Test2PCIntegration(t)
 }

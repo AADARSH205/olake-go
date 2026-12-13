@@ -15,7 +15,7 @@ type Upsert struct {
 	Operation string
 	UseState  bool
 	OpSymbol  string
-	Expected  map[string]map[string]interface{} // table key to that table's expected row
+	Expected  map[string]testutils.ExpectedRows // table key to that table's expected rows
 }
 
 // RunUpsertIceberg seeds a Kafka upsert stream's topic with seedOp and runs steps as Arrow Iceberg sync+verify rounds.
@@ -28,7 +28,7 @@ func (th *TestHandler) RunUpsertIceberg(t *testing.T, seedOp string, steps []Ups
 	if err := setStreamsUpsert(th.TestConfig, th.Namespace, th.TableNames(), th.DedupKeys); err != nil {
 		t.Fatalf("failed to set stream upsert: %s", err)
 	}
-	if err := th.selectTablesWith(th.tables(), false); err != nil {
+	if err := th.SelectTablesWith(th.TableSpecs(), false, "iceberg"); err != nil {
 		t.Fatalf("failed to update the catalog: %s", err)
 	}
 
@@ -64,7 +64,7 @@ func (th *TestHandler) RunUpsertIcebergExpectFail(t *testing.T, seedOp, wantErr 
 	if err := setStreamsUpsert(th.TestConfig, th.Namespace, th.TableNames(), th.DedupKeys); err != nil {
 		t.Fatalf("failed to set stream upsert: %s", err)
 	}
-	if err := th.selectTablesWith(th.tables(), false); err != nil {
+	if err := th.SelectTablesWith(th.TableSpecs(), false, "iceberg"); err != nil {
 		t.Fatalf("failed to update the catalog: %s", err)
 	}
 
@@ -76,7 +76,7 @@ func (th *TestHandler) RunUpsertIcebergExpectFail(t *testing.T, seedOp, wantErr 
 		if err := os.RemoveAll(th.tableIndexHostDir()); err != nil {
 			return fmt.Errorf("failed to clear table index: %w", err)
 		}
-		return th.runSyncAndVerify(ctx, t, th.newScenario(), false, "iceberg", "", "c", th.ExpectedData(), true)
+		return th.runSyncAndVerify(ctx, t, th.newScenario(), false, "iceberg", "", "c", th.expectedRowsForOperation(seedOp), true)
 	}); err == nil {
 		t.Fatalf("sync must fail (%s)", wantErr)
 	} else if !strings.Contains(err.Error(), wantErr) {

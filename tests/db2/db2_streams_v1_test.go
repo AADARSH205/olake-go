@@ -15,5 +15,5 @@ func TestDB2StreamsV1Discover(t *testing.T) {
 
 func TestDB2StreamsV1Sync(t *testing.T) {
 	t.Parallel()
-	db2SyncConfig(t, testutils.WithStreamsV1()).TestSync(t)
+	db2SyncConfig(t, setDB2ExpectedRows, testutils.WithStreamsV1()).TestSync(t)
 }

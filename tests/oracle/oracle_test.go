@@ -26,9 +26,10 @@ func oracleTestConfig(t *testing.T, opts ...testutils.TestConfigOption) *testuti
 // excluded column and filter. It builds a new value on every call, so a suite can change its own copy.
 func oracleStreamSettings() testutils.StreamSettings {
 	return testutils.StreamSettings{
-		CursorField:     "COL_CURSOR:COL_SMALLINT",
-		PartitionRegex:  "/{id, identity}",
-		ExcludedColumns: []string{"EXCLUDEDCOLUMN"},
+		CursorField:           "COL_CURSOR:COL_SMALLINT",
+		IcebergPartitionRegex: "/{id, identity}",
+		ParquetPartitionRegex: "/{id,null_id,}",
+		ExcludedColumns:       []string{"EXCLUDEDCOLUMN"},
 		FilterConfig: `{
                     "logical_operator": "And",
                     "conditions": [
@@ -68,20 +69,19 @@ func TestOracleDiscover(t *testing.T) {
 	oracleBaseConfig(t).TestDiscover(t)
 }
 
-// oracleSyncConfig adds to oracleBaseConfig what the sync suites verify: the rows before and after the
-// update sync, and their destination types.
-func oracleSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
+// oracleSyncConfig adds to oracleBaseConfig what the sync suites verify: the expected rows setRows sets, and the
+// destination types before and after the update sync.
+func oracleSyncConfig(t *testing.T, setRows func(*testutils.TableSpec), opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := oracleBaseConfig(t, opts...)
-	cfg.Tables[oracleDefaultTableKey].ExpectedData = ExpectedOracleData
+	setRows(cfg.Tables[oracleDefaultTableKey])
 	cfg.Tables[oracleDefaultTableKey].DestinationDataTypeSchema = OracleToDestinationSchema
-	cfg.Tables[oracleDefaultTableKey].ExpectedUpdatedData = ExpectedUpdatedOracleData
 	cfg.Tables[oracleDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedOracleToDestinationSchema
 	return cfg
 }
 
 func TestOracleSync(t *testing.T) {
 	t.Parallel()
-	oracleSyncConfig(t).TestSync(t)
+	oracleSyncConfig(t, setOracleExpectedRows).TestSync(t)
 }
 
 // TestOracleDecimalSync partitions and filters on a NUMBER(18,4) column. The filter cases use the decimal
@@ -91,17 +91,21 @@ func TestOracleDecimalSync(t *testing.T) {
 	testCases := []struct {
 		name      string
 		configure func(cfg *integration.TestHandler)
+		setRows   func(*testutils.TableSpec)
 	}{
 		{
-			name: "partition",
+			name:    "partition",
+			setRows: setOracleExpectedRows,
 			configure: func(cfg *integration.TestHandler) {
-				cfg.Tables[oracleDefaultTableKey].PartitionRegex = "/{col_decimal, identity}"
+				cfg.Tables[oracleDefaultTableKey].IcebergPartitionRegex = "/{col_decimal, identity}"
+				cfg.Tables[oracleDefaultTableKey].ParquetPartitionRegex = "/{col_decimal,null_col_decimal,}"
 			},
 		},
 		{
 			// keeps only the filtered rows and the updated row the update phase asserts; each bound sits a
 			// ten-thousandth from a kept value
-			name: "filter_inclusive",
+			name:    "filter_inclusive",
+			setRows: setOracleFilteredExpectedRows,
 			configure: func(cfg *integration.TestHandler) {
 				cfg.Tables[oracleDefaultTableKey].CursorField = "COL_CURSOR_DECIMAL:COL_SMALLINT"
 				cfg.Tables[oracleDefaultTableKey].FilterConfig = `{
@@ -119,13 +123,13 @@ func TestOracleDecimalSync(t *testing.T) {
                         }
                     ]
                 }`
-				cfg.Tables[oracleDefaultTableKey].ExpectedData = ExpectedFilteredOracleData
 			},
 		},
 		{
 			// drops the filtered rows; the 18 digit updated row drops out too if its filter value rounds
 			// through a double
-			name: "filter_exclusive",
+			name:    "filter_exclusive",
+			setRows: setOracleExpectedRows,
 			configure: func(cfg *integration.TestHandler) {
 				cfg.Tables[oracleDefaultTableKey].CursorField = "COL_CURSOR_DECIMAL:COL_SMALLINT"
 				cfg.Tables[oracleDefaultTableKey].FilterConfig = `{
@@ -149,7 +153,7 @@ func TestOracleDecimalSync(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := oracleSyncConfig(t)
+			cfg := oracleSyncConfig(t, tc.setRows)
 			tc.configure(cfg)
 			cfg.TestCommonSync(t)
 			if !testutils.KeepTestData() {
@@ -162,7 +166,7 @@ func TestOracleDecimalSync(t *testing.T) {
 func TestOracle2PC(t *testing.T) {
 	t.Parallel()
 	cfg := oracleBaseConfig(t)
-	cfg.Tables[oracleDefaultTableKey].ExpectedData = ExpectedOracleData
+	setOracle2PCExpectedRows(cfg.Tables[oracleDefaultTableKey])
 	cfg.Tables[oracleDefaultTableKey].DestinationDataTypeSchema = OracleToDestinationSchema
 	cfg.Test2PCIntegration(t)
 }

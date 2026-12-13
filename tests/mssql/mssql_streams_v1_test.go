@@ -15,5 +15,5 @@ func TestMSSQLStreamsV1Discover(t *testing.T) {
 
 func TestMSSQLStreamsV1Sync(t *testing.T) {
 	t.Parallel()
-	mssqlSyncConfig(t, testutils.WithStreamsV1()).TestSync(t)
+	mssqlSyncConfig(t, setMSSQLExpectedRows, testutils.WithStreamsV1()).TestSync(t)
 }

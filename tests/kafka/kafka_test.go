@@ -46,8 +46,9 @@ func kafkaJSONTestConfig(t *testing.T, opts ...testutils.TestConfigOption) *test
 // excluded column and filter. Kafka has no cursor. It builds a new value on every call.
 func kafkaJSONStreamSettings() testutils.StreamSettings {
 	return testutils.StreamSettings{
-		PartitionRegex:  "/{int_value,identity}",
-		ExcludedColumns: []string{"col_excluded"},
+		IcebergPartitionRegex: "/{int_value,identity}",
+		ParquetPartitionRegex: "/{int_value,null_int_value,}",
+		ExcludedColumns:       []string{"col_excluded"},
 		FilterConfig: `{
 			"logical_operator": "And",
 			"conditions": [
@@ -84,13 +85,28 @@ func kafkaJSONBaseConfig(t *testing.T, opts ...testutils.TestConfigOption) *inte
 	return cfg
 }
 
-// kafkaJSONSyncConfig adds to kafkaJSONBaseConfig what the sync and upsert suites verify: the rows
-// before and after the update, and their destination types.
+// kafkaJSONSyncConfig adds to kafkaJSONBaseConfig what the JSON sync suites verify: the rows before and after the
+// update, and their destination types.
 func kafkaJSONSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := kafkaJSONBaseConfig(t, opts...)
-	cfg.Tables[kafkaDefaultTableKey].ExpectedData = ExpectedKafkaJSONData
+	setKafkaJSONExpectedRows(cfg.Tables[kafkaDefaultTableKey])
 	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationJSONSchema
-	cfg.Tables[kafkaDefaultTableKey].ExpectedUpdatedData = ExpectedKafkaUpdatedJSONData
+	cfg.Tables[kafkaDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedKafkaToDestinationJSONSchema
+	return cfg
+}
+
+// kafkaJSONUpsertConfig adds to kafkaJSONBaseConfig what the JSON upsert suites verify. An upsert run seeds one
+// message ("upsert_add" or "upsert_column_add") and keeps one row per Kafka key, so each verify reads one row: the
+// rows are keyed by kafkaSingleRowKey, not by the partitions and offsets the sync suites' "add" writes.
+func kafkaJSONUpsertConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
+	cfg := kafkaJSONBaseConfig(t, opts...)
+	setKafkaSingleRowKey(cfg.Tables[kafkaDefaultTableKey], map[testutils.Operation]map[string]interface{}{
+		"upsert_add":           ExpectedKafkaJSONData,
+		"upsert_update":        ExpectedKafkaUpdatedJSONData,
+		"upsert_column_add":    ExpectedKafkaJSONData,
+		"upsert_column_update": ExpectedKafkaUpdatedJSONData,
+	})
+	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationJSONSchema
 	cfg.Tables[kafkaDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedKafkaToDestinationJSONSchema
 	return cfg
 }
@@ -109,8 +125,9 @@ func kafkaAvroTestConfig(t *testing.T, opts ...testutils.TestConfigOption) *test
 // excluded column and filter. Kafka has no cursor. It builds a new value on every call.
 func kafkaAvroStreamSettings() testutils.StreamSettings {
 	return testutils.StreamSettings{
-		PartitionRegex:  "/{int64_value,identity}",
-		ExcludedColumns: []string{"col_excluded"},
+		IcebergPartitionRegex: "/{int64_value,identity}",
+		ParquetPartitionRegex: "/{int64_value,null_int64_value,}",
+		ExcludedColumns:       []string{"col_excluded"},
 		FilterConfig: `{
 			"logical_operator": "And",
 			"conditions": [
@@ -151,9 +168,24 @@ func kafkaAvroBaseConfig(t *testing.T, opts ...testutils.TestConfigOption) *inte
 // before and after the update, and their destination types.
 func kafkaAvroSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := kafkaAvroBaseConfig(t, opts...)
-	cfg.Tables[kafkaDefaultTableKey].ExpectedData = ExpectedKafkaAvroData
+	setKafkaSingleRowKey(cfg.Tables[kafkaDefaultTableKey], map[testutils.Operation]map[string]interface{}{
+		"add":    ExpectedKafkaAvroData,
+		"update": ExpectedKafkaUpdatedAvroData,
+	})
 	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationAvroSchema
-	cfg.Tables[kafkaDefaultTableKey].ExpectedUpdatedData = ExpectedKafkaUpdatedAvroData
+	cfg.Tables[kafkaDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedKafkaToDestinationAvroSchema
+	return cfg
+}
+
+// kafkaAvroUpsertConfig adds to kafkaAvroBaseConfig what the Avro upsert suite verifies: one row after each upsert
+// operation, as upsert keeps one row per Kafka key.
+func kafkaAvroUpsertConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
+	cfg := kafkaAvroBaseConfig(t, opts...)
+	setKafkaSingleRowKey(cfg.Tables[kafkaDefaultTableKey], map[testutils.Operation]map[string]interface{}{
+		"upsert_add":    ExpectedKafkaAvroData,
+		"upsert_update": ExpectedKafkaUpdatedAvroData,
+	})
+	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationAvroSchema
 	cfg.Tables[kafkaDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedKafkaToDestinationAvroSchema
 	return cfg
 }
@@ -179,7 +211,7 @@ func TestKafkaSync(t *testing.T) {
 func TestKafka2PC(t *testing.T) {
 	t.Parallel()
 	cfg := kafkaJSONBaseConfig(t)
-	cfg.Tables[kafkaDefaultTableKey].ExpectedData = ExpectedKafkaJSONData
+	setKafka2PCExpectedRows(cfg.Tables[kafkaDefaultTableKey])
 	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationJSONSchema
 	cfg.Test2PCIntegration(t)
 }
@@ -228,9 +260,9 @@ func TestKafkaUpsert(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			newTestHandler := kafkaAvroSyncConfig
+			newTestHandler := kafkaAvroUpsertConfig
 			if tc.json {
-				newTestHandler = kafkaJSONSyncConfig
+				newTestHandler = kafkaJSONUpsertConfig
 			}
 			cfg := newTestHandler(t)
 			// The upsert operations write the same messages to every topic and carry no per-table
@@ -261,14 +293,14 @@ func TestKafkaUpsert(t *testing.T) {
 					Name:     "insert",
 					UseState: false,
 					OpSymbol: "c",
-					Expected: map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaJSONData},
+					Expected: map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaJSONData, []any{ExpectedKafkaJSONData[kafkaSingleRowKey]})},
 				},
 				{
 					Name:      "update-out-of-filter",
 					Operation: "upsert_update_out_of_filter",
 					UseState:  true,
 					OpSymbol:  "c",
-					Expected:  map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaJSONData},
+					Expected:  map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaJSONData, []any{ExpectedKafkaJSONData[kafkaSingleRowKey]})},
 				},
 			},
 		},
@@ -281,14 +313,14 @@ func TestKafkaUpsert(t *testing.T) {
 					Name:     "insert",
 					UseState: false,
 					OpSymbol: "c",
-					Expected: map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaJSONData},
+					Expected: map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaJSONData, []any{ExpectedKafkaJSONData[kafkaSingleRowKey]})},
 				},
 				{
 					Name:      "update-repartition",
 					Operation: "upsert_update_repartition",
 					UseState:  true,
 					OpSymbol:  "u",
-					Expected:  map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaRepartitionJSONData},
+					Expected:  map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaRepartitionJSONData, []any{ExpectedKafkaRepartitionJSONData[kafkaSingleRowKey]})},
 				},
 			},
 		},
@@ -301,7 +333,7 @@ func TestKafkaUpsert(t *testing.T) {
 					Name:     "insert",
 					UseState: false,
 					OpSymbol: "u",
-					Expected: map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaUpdatedJSONData},
+					Expected: map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaUpdatedJSONData, []any{ExpectedKafkaUpdatedJSONData[kafkaSingleRowKey]})},
 				},
 			},
 		},
@@ -314,14 +346,14 @@ func TestKafkaUpsert(t *testing.T) {
 					Name:     "insert",
 					UseState: false,
 					OpSymbol: "c",
-					Expected: map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaJSONData},
+					Expected: map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaJSONData, []any{ExpectedKafkaJSONData[kafkaSingleRowKey]})},
 				},
 				{
 					Name:      "update-other-partition",
 					Operation: "upsert_update_partition_1",
 					UseState:  true,
 					OpSymbol:  "u",
-					Expected:  map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaUpdatedJSONData},
+					Expected:  map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaUpdatedJSONData, []any{ExpectedKafkaUpdatedJSONData[kafkaSingleRowKey]})},
 				},
 			},
 		},
@@ -341,7 +373,7 @@ func TestKafkaUpsert(t *testing.T) {
 					Name:     "insert",
 					UseState: false,
 					OpSymbol: "c",
-					Expected: map[string]map[string]interface{}{kafkaDefaultTableKey: ExpectedKafkaJSONData},
+					Expected: map[string]testutils.ExpectedRows{kafkaDefaultTableKey: testutils.RowsOf(ExpectedKafkaJSONData, []any{ExpectedKafkaJSONData[kafkaSingleRowKey]})},
 				},
 			},
 		},
@@ -356,7 +388,7 @@ func TestKafkaUpsert(t *testing.T) {
 	for _, tc := range icebergTestCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := kafkaJSONSyncConfig(t)
+			cfg := kafkaJSONUpsertConfig(t)
 			cfg.DedupKeys = tc.dedup
 			if tc.expectFail {
 				cfg.RunUpsertIcebergExpectFail(t, tc.seed, tc.wantErr)

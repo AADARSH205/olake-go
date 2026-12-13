@@ -29,9 +29,10 @@ func mongodbTestConfig(t *testing.T, opts ...testutils.TestConfigOption) *testut
 // excluded column and filter. It builds a new value on every call, so a suite can change its own copy.
 func mongodbStreamSettings() testutils.StreamSettings {
 	return testutils.StreamSettings{
-		CursorField:     "id_cursor:id_int",
-		PartitionRegex:  "/{_id,identity}",
-		ExcludedColumns: []string{"excludedColumn"},
+		CursorField:           "id_cursor:id_int",
+		IcebergPartitionRegex: "/{_id,identity}",
+		ParquetPartitionRegex: "/{_id,null__id,}",
+		ExcludedColumns:       []string{"excludedColumn"},
 		FilterConfig: `{
 			"logical_operator": "And",
 			"conditions": [
@@ -77,9 +78,8 @@ func TestMongodbDiscover(t *testing.T) {
 // update sync, and their destination types.
 func mongodbSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := mongodbBaseConfig(t, opts...)
-	cfg.Tables[mongodbDefaultTableKey].ExpectedData = ExpectedMongoData
+	setMongoExpectedRows(cfg.Tables[mongodbDefaultTableKey])
 	cfg.Tables[mongodbDefaultTableKey].DestinationDataTypeSchema = MongoToDestinationSchema
-	cfg.Tables[mongodbDefaultTableKey].ExpectedUpdatedData = ExpectedUpdatedData
 	cfg.Tables[mongodbDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedMongoToDestinationSchema
 	return cfg
 }
@@ -92,7 +92,7 @@ func TestMongodbSync(t *testing.T) {
 func TestMongodb2PC(t *testing.T) {
 	t.Parallel()
 	cfg := mongodbBaseConfig(t)
-	cfg.Tables[mongodbDefaultTableKey].ExpectedData = ExpectedMongoData
+	setMongo2PCExpectedRows(cfg.Tables[mongodbDefaultTableKey])
 	cfg.Tables[mongodbDefaultTableKey].DestinationDataTypeSchema = MongoToDestinationSchema
 	cfg.Test2PCIntegration(t)
 }

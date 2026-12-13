@@ -560,7 +560,11 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		query = insertRowQuery(integrationTestTable, seedCols, false,
 			map[string]string{"id": "7", "id_cursor": "7", "id_cursor_binary": binaryCursor(7), "id_cursor_decimal": "7"})
 
-	case "update":
+	case "post_recovery":
+		// the 2PC suite's sync after recovery reads what is already in the source
+		return
+
+	case "update", "cdc_update":
 		query = updateRowQuery(integrationTestTable, seedCols, seedKey, map[string]string{"name_varchar": "'updated varchar'"})
 
 	case "delete":
@@ -634,6 +638,64 @@ const latin1Cp1252UpdatedValue = "updated Ÿ Œ œ ’ ™ €"
 // make the gate invisible because they fit in both types.
 // TODO: olake has no uint64 data type, so the id_bigint_unsigned_* values past MaxInt64 pin what
 // olake writes today, not what MySQL stored.
+// mysqlRowKey is the column the expected rows are keyed by: the id every row is inserted with.
+const mysqlRowKey = "id"
+
+// setMySQLExpectedRows sets the rows each step of the sync suites writes: the backfill writes the seed rows 1..5,
+// "insert" adds row 6, and "update" rewrites row 1.
+func setMySQLExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mysqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedMySQLData, testutils.Keys(1, 5)),
+		"insert":     testutils.RowsOf(ExpectedMySQLData, []any{6}),
+		"update":     testutils.RowsOf(ExpectedUpdatedData(), []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedData(), []any{1}),
+	}
+}
+
+// setMySQL2PCExpectedRows sets the rows each step of the 2PC suite writes (tests/testutils/integration/2pc.go): the
+// backfill writes the seed rows 1..5, "insert" adds row 6, and "insert_2pc" adds row 7, which the sync after
+// recovery writes. The recovery sync itself writes no new row. The 2PC suite runs no update.
+func setMySQL2PCExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mysqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":           testutils.RowsOf(ExpectedMySQLData, testutils.Keys(1, 5)),
+		"insert":        testutils.RowsOf(ExpectedMySQLData, []any{6}),
+		"post_recovery": testutils.RowsOf(ExpectedMySQLData, []any{7}),
+	}
+}
+
+// setMySQLFilteredExpectedRows sets the rows each step of a sync suite writes when its filter keeps only the
+// filtered rows (the binary and decimal suites' filter_inclusive cases): the backfill writes the filtered seed row
+// 998, "insert" adds the filtered row 999, and "update" rewrites row 1, whose new value the filter keeps too.
+func setMySQLFilteredExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mysqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedFilteredData, []any{998}),
+		"insert":     testutils.RowsOf(ExpectedFilteredData, []any{999}),
+		"update":     testutils.RowsOf(ExpectedUpdatedData(), []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedData(), []any{1}),
+	}
+}
+
+// setMySQLBinaryKeyExpectedRows sets the rows of the binary suite's partition case, which keys the table on
+// id_cursor_binary: the rows of setMySQLExpectedRows, where the updated row 1 also carries the _olake_id its binary
+// cursor hashes to.
+func setMySQLBinaryKeyExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mysqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":    testutils.RowsOf(ExpectedMySQLData, testutils.Keys(1, 5)),
+		"insert": testutils.RowsOf(ExpectedMySQLData, []any{6}),
+		"update": testutils.RowsOf(ExpectedUpdatedData(), []any{1}, func(key any, row map[string]any) {
+			row["_olake_id"] = binaryCursorOlakeID(key.(int))
+		}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedData(), []any{1}, func(key any, row map[string]any) {
+			row["_olake_id"] = binaryCursorOlakeID(key.(int))
+		}),
+	}
+}
+
+// ExpectedMySQLData is the base row: what every seed row and inserted row holds.
 var ExpectedMySQLData = map[string]interface{}{
 	"id_bigint":             int64(123456789012345),
 	"id_int":                int32(100),

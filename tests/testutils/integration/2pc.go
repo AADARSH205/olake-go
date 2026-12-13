@@ -22,14 +22,7 @@ func (th *TestHandler) Test2PCIntegration(t *testing.T) {
 		th.ExecuteQuery(ctx, t, th.TestConfig, "create")
 		th.ExecuteQuery(ctx, t, th.TestConfig, "clean")
 		th.ExecuteQuery(ctx, t, th.TestConfig, "add")
-
-		if err := th.IsolateDestinationDB(); err != nil {
-			t.Fatalf("failed to isolate the destination database in the catalog: %s", err)
-		}
-		if err := th.selectTablesWith(th.tables(), false); err != nil {
-			t.Fatalf("failed to enable normalization and partition regex in the catalog: %s", err)
-		}
-		t.Logf("Enabled normalization and added partition regex in %s", th.Catalog())
+		// every scenario below renders its own catalog first (resetTable)
 
 		writerTypes := []struct {
 			name     string
@@ -77,11 +70,22 @@ func (th *TestHandler) Iceberg2PCCDCRecovery(
 	t *testing.T,
 ) error {
 	t.Log("Starting Iceberg 2PC CDC Recovery tests")
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "iceberg")
 
 	// Drop the Iceberg table before the first sync, so stale rows and the olake_2pc table property
 	// left by a previous run can't leak into this run's recovery timeline.
 	testutils.DropIcebergTables(t, th.TableNames(), th.DestinationDB)
+
+	// The table is never dropped between the cases, so each case expects the rows of its op type the earlier cases
+	// wrote, together with the rows the sync after its operation writes. Kafka's first read and its inserts are all
+	// 'c', so its inserts add to the first read.
+	seeded := th.expectedRowsForOperation("add")
+	inserted := th.expectedRowsForOperation("insert")
+	if th.Driver == string(constants.Kafka) {
+		inserted = addRows(seeded, inserted)
+	}
+	recovered := addRows(inserted, th.expectedRowsForOperation("insert_2pc"))
+	postRecovery := addRows(recovered, th.expectedRowsForOperation("post_recovery"))
 
 	twoPCCDCTestCases := []syncTestCase{
 		{
@@ -89,16 +93,16 @@ func (th *TestHandler) Iceberg2PCCDCRecovery(
 			operation:                "",
 			useState:                 false,
 			opSymbol:                 testutils.Ternary(th.Driver == string(constants.Kafka), "c", "r").(string),
-			expected:                 th.ExpectedData(),
+			expected:                 th.expectedRowsForOperation("add"),
 			verifyNoDuplicates:       true,
 			expectedRowCountByOpType: 5,
 		},
 		{
 			name:                     "CDC - insert",
-			operation:                testutils.Ternary(th.Driver == string(constants.Kafka), "add", "insert").(string),
+			operation:                "insert",
 			useState:                 true,
 			opSymbol:                 "c",
-			expected:                 th.ExpectedData(),
+			expected:                 inserted,
 			preSetup:                 testutils.Ternary(th.Driver == string(constants.Kafka), []func(*testutils.TestConfig) error{}, []func(*testutils.TestConfig) error{testutils.SaveStateFile}).([]func(*testutils.TestConfig) error),
 			verifyNoDuplicates:       th.Driver == string(constants.Kafka),
 			expectedRowCountByOpType: 10,
@@ -113,7 +117,7 @@ func (th *TestHandler) Iceberg2PCCDCRecovery(
 			operation:                "insert_2pc",
 			useState:                 true,
 			opSymbol:                 "c",
-			expected:                 th.ExpectedData(),
+			expected:                 recovered,
 			verifyNoDuplicates:       true,
 			expectedRowCountByOpType: int64(testutils.Ternary(th.Driver == string(constants.Kafka), 11, 1).(int)),
 			preSetup:                 testutils.Ternary(th.Driver == string(constants.Kafka), []func(*testutils.TestConfig) error{}, []func(*testutils.TestConfig) error{testutils.RestoreStateFile}).([]func(*testutils.TestConfig) error),
@@ -122,9 +126,10 @@ func (th *TestHandler) Iceberg2PCCDCRecovery(
 			// After the recovery sync advanced state to the committed metadata LSN,
 			// a normal sync should see both the original insert and insert_2pc rows.
 			name:                     "CDC - Post Recovery Sync",
+			operation:                "post_recovery",
 			useState:                 true,
 			opSymbol:                 "c",
-			expected:                 th.ExpectedData(),
+			expected:                 postRecovery,
 			verifyNoDuplicates:       true,
 			expectedRowCountByOpType: int64(testutils.Ternary(th.Driver == string(constants.Kafka), 12, 2).(int)),
 		},
@@ -173,7 +178,7 @@ func (th *TestHandler) Iceberg2PCIncrementalRecovery(
 	t *testing.T,
 ) error {
 	t.Log("Starting Iceberg 2PC Incremental Recovery tests")
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "iceberg")
 
 	// Drop the Iceberg table before the first sync, so stale rows and the olake_2pc table
 	// property left by a previous run can't leak into this run's recovery timeline.
@@ -184,13 +189,19 @@ func (th *TestHandler) Iceberg2PCIncrementalRecovery(
 		return fmt.Errorf("failed to patch the catalog for incremental: %s", err)
 	}
 
+	// The table is never dropped between the cases, so each 'u' case expects the 'u' rows the earlier cases wrote,
+	// together with the rows the sync after its operation writes.
+	inserted := th.expectedRowsForOperation("insert")
+	recovered := addRows(inserted, th.expectedRowsForOperation("insert_2pc"))
+	postRecovery := addRows(recovered, th.expectedRowsForOperation("post_recovery"))
+
 	twoPCIncrementalTestCases := []syncTestCase{
 		{
 			name:                     "Full-Refresh",
 			operation:                "",
 			useState:                 false,
 			opSymbol:                 "r",
-			expected:                 th.ExpectedData(),
+			expected:                 th.expectedRowsForOperation("add"),
 			verifyNoDuplicates:       true,
 			expectedRowCountByOpType: 5,
 		},
@@ -199,7 +210,7 @@ func (th *TestHandler) Iceberg2PCIncrementalRecovery(
 			operation: "insert",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedData(),
+			expected:  inserted,
 			preSetup: []func(*testutils.TestConfig) error{
 				testutils.SaveStateFile,
 			},
@@ -213,7 +224,7 @@ func (th *TestHandler) Iceberg2PCIncrementalRecovery(
 			operation:                "insert_2pc",
 			useState:                 true,
 			opSymbol:                 "u",
-			expected:                 th.ExpectedData(),
+			expected:                 recovered,
 			verifyNoDuplicates:       true,
 			expectedRowCountByOpType: 1,
 			preSetup: []func(*testutils.TestConfig) error{
@@ -224,9 +235,10 @@ func (th *TestHandler) Iceberg2PCIncrementalRecovery(
 			// After recovery, state is now consistent. A normal sync should see both
 			// the original insert row and insert_2pc row — 2 distinct records total.
 			name:                     "Incremental - Post Recovery Sync",
+			operation:                "post_recovery",
 			useState:                 true,
 			opSymbol:                 "u",
-			expected:                 th.ExpectedData(),
+			expected:                 postRecovery,
 			verifyNoDuplicates:       true,
 			expectedRowCountByOpType: 2, // insert row + insert_2pc row, both unique by _olake_id
 		},

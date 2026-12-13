@@ -17,5 +17,5 @@ func TestPostgresStreamsV1Discover(t *testing.T) {
 
 func TestPostgresStreamsV1Sync(t *testing.T) {
 	t.Parallel()
-	postgresSyncConfig(t, testutils.WithStreamsV1()).TestSync(t)
+	postgresSyncConfig(t, setPostgresExpectedRows, testutils.WithStreamsV1()).TestSync(t)
 }

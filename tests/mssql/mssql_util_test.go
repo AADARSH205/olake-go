@@ -332,7 +332,11 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		_, err2 := db.ExecContext(ctx, insertTwo)
 		require.NoError(t, err2, "failed to insert CDC row (insert_2pc)")
 
-	case "update":
+	case "post_recovery":
+		// the 2PC suite's sync after recovery reads what is already in the source
+		return
+
+	case "update", "cdc_update":
 		updateCDCRow(ctx, t, db, integrationTestTable, "updated varchar")
 
 	case "delete":
@@ -350,7 +354,7 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 	}
 
 	switch operation {
-	case "add", "insert", "insert_2pc", "update", "delete":
+	case "add", "insert", "insert_2pc", "update", "cdc_update", "delete":
 		waitForCDCCapture(ctx, t, db)
 	}
 }
@@ -759,6 +763,48 @@ func ExpectedFilteredMSSQLData() map[string]interface{} {
 	return data
 }
 
+// mssqlRowKey is the column the expected rows are keyed by: the identity every row gets, numbered from 1 again
+// after each drop and create.
+const mssqlRowKey = "id"
+
+// setMSSQLExpectedRows sets the rows each step of the sync suites writes: the backfill writes the seed rows 1..5,
+// "insert" adds row 7, and "update" rewrites row 1.
+func setMSSQLExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mssqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedMSSQLData, testutils.Keys(1, 5)),
+		"insert":     testutils.RowsOf(ExpectedMSSQLData, []any{7}),
+		"update":     testutils.RowsOf(ExpectedUpdatedMSSQLData, []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedMSSQLData, []any{1}),
+	}
+}
+
+// setMSSQLFilteredExpectedRows sets the rows each step of a sync suite writes when its filter keeps only the
+// filtered rows (the decimal suite's filter_inclusive case): the backfill writes the filtered seed row 6, "insert"
+// adds the filtered row 8, and "update" rewrites row 1, whose new value the filter keeps too.
+func setMSSQLFilteredExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mssqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedFilteredMSSQLData(), []any{6}),
+		"insert":     testutils.RowsOf(ExpectedFilteredMSSQLData(), []any{8}),
+		"update":     testutils.RowsOf(ExpectedUpdatedMSSQLData, []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedMSSQLData, []any{1}),
+	}
+}
+
+// setMSSQL2PCExpectedRows sets the rows each step of the 2PC suite writes (tests/testutils/integration/2pc.go): the
+// backfill writes the seed rows 1..5, "insert" adds row 7, and "insert_2pc" adds row 9, which the sync after
+// recovery writes. The recovery sync itself writes no new row. The 2PC suite runs no update.
+func setMSSQL2PCExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mssqlRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":           testutils.RowsOf(ExpectedMSSQLData, testutils.Keys(1, 5)),
+		"insert":        testutils.RowsOf(ExpectedMSSQLData, []any{7}),
+		"post_recovery": testutils.RowsOf(ExpectedMSSQLData, []any{9}),
+	}
+}
+
+// ExpectedMSSQLData is the base row: what every seed row and inserted row holds.
 var ExpectedMSSQLData = map[string]interface{}{
 	// ints
 	"col_tinyint":  int32(3),

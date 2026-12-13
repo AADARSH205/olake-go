@@ -9,7 +9,7 @@ import (
 	"github.com/datazip-inc/olake/tests/testutils"
 )
 
-// selectTablesWith must apply each table's regex and excluded column, and keep only the tables it
+// SelectTablesWith must apply each table's regex and excluded column, and keep only the tables it
 // was given.
 func TestSelectTablesKeepsOnlyGivenTables(t *testing.T) {
 	doc := map[string]interface{}{
@@ -30,14 +30,14 @@ func TestSelectTablesKeepsOnlyGivenTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &testutils.TestConfig{Driver: "postgres", Suite: "s", Namespace: "ns", StreamsV1: true, TestWorkingDir: dir}
-	settings := testutils.StreamSettings{PartitionRegex: "/{id,identity}", ExcludedColumns: []string{"x"}}
+	settings := testutils.StreamSettings{IcebergPartitionRegex: "/{id,identity}", ParquetPartitionRegex: "/{id,null_id,}", ExcludedColumns: []string{"x"}}
 	cfg.Tables = map[string]*testutils.TableSpec{
-		"":       {ExpectedData: rowOf("a"), StreamSettings: settings},
-		"events": {ExpectedData: rowOf("b"), StreamSettings: settings},
+		"":       {ExpectedRowsByOperation: map[testutils.Operation]testutils.ExpectedRows{"add": rowOf("a")}, StreamSettings: settings},
+		"events": {ExpectedRowsByOperation: map[testutils.Operation]testutils.ExpectedRows{"add": rowOf("b")}, StreamSettings: settings},
 	}
 	th := &TestHandler{TestConfig: cfg}
 
-	if err := th.selectTablesWith(th.tables(), false); err != nil {
+	if err := th.SelectTablesWith(th.TableSpecs(), false, "iceberg"); err != nil {
 		t.Fatal(err)
 	}
 	read, err := cfg.Catalog().Read()
@@ -88,13 +88,13 @@ func TestSelectTablesUsesPerTableSettings(t *testing.T) {
 	}
 	cfg := &testutils.TestConfig{Driver: "postgres", Suite: "s", Namespace: "ns", StreamsV1: true, TestWorkingDir: dir}
 	cfg.Tables = map[string]*testutils.TableSpec{
-		"": {ExpectedData: rowOf("a"),
-			StreamSettings: testutils.StreamSettings{PartitionRegex: "/{id,identity}", ExcludedColumns: []string{"x"}}},
-		"events": {ExpectedData: rowOf("b"),
-			StreamSettings: testutils.StreamSettings{PartitionRegex: "/{event_id,bucket[4]}", ExcludedColumns: []string{"y"}}},
+		"": {ExpectedRowsByOperation: map[testutils.Operation]testutils.ExpectedRows{"add": rowOf("a")},
+			StreamSettings: testutils.StreamSettings{IcebergPartitionRegex: "/{id,identity}", ExcludedColumns: []string{"x"}}},
+		"events": {ExpectedRowsByOperation: map[testutils.Operation]testutils.ExpectedRows{"add": rowOf("b")},
+			StreamSettings: testutils.StreamSettings{IcebergPartitionRegex: "/{event_id,bucket[4]}", ExcludedColumns: []string{"y"}}},
 	}
 	th := &TestHandler{TestConfig: cfg}
-	if err := th.selectTablesWith(th.tables(), false); err != nil {
+	if err := th.SelectTablesWith(th.TableSpecs(), false, "iceberg"); err != nil {
 		t.Fatal(err)
 	}
 	read, err := cfg.Catalog().Read()

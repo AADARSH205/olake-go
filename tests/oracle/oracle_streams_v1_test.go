@@ -15,5 +15,5 @@ func TestOracleStreamsV1Discover(t *testing.T) {
 
 func TestOracleStreamsV1Sync(t *testing.T) {
 	t.Parallel()
-	oracleSyncConfig(t, testutils.WithStreamsV1()).TestSync(t)
+	oracleSyncConfig(t, setOracleExpectedRows, testutils.WithStreamsV1()).TestSync(t)
 }

@@ -63,8 +63,9 @@ func (th *TestHandler) TestSync(t *testing.T) {
 	t.Logf("%s sync test cleanup", th.Driver)
 }
 
-// TestCommonSync is the boilerplate every sync suite runs: seed the source, point the catalog at
-// the handler's settings, then full load, CDC and incremental over both Iceberg writers and Parquet.
+// TestCommonSync is the boilerplate every sync suite runs: seed the source, then full load, CDC and incremental
+// over both Iceberg writers and Parquet. Each of those scenarios renders the catalog for its own destination (see
+// resetTable), because the two destinations read the partition regex in different formats.
 // It leaves the source table in place: dropping it afterwards is the caller's job, as TestSync does.
 func (th *TestHandler) TestCommonSync(t *testing.T) {
 	ctx := t.Context()
@@ -74,12 +75,7 @@ func (th *TestHandler) TestCommonSync(t *testing.T) {
 	th.ExecuteQuery(ctx, t, th.TestConfig, "drop")
 	th.ExecuteQuery(ctx, t, th.TestConfig, "create")
 	th.ExecuteQuery(ctx, t, th.TestConfig, "clean")
-	th.ExecuteQuery(ctx, t, th.TestConfig, testutils.Ternary(len(th.DedupKeys) > 0, testutils.Ternary(th.UpsertAddOp != "", th.UpsertAddOp, "upsert_add"), "add").(string))
-
-	// 2. Give the catalog this suite's own destination namespace, then enable normalization,
-	// partition regex, filter and column exclusion in the catalog
-	th.resetCatalog(t)
-	t.Logf("Enabled normalization and added partition regex in %s", th.Catalog())
+	th.ExecuteQuery(ctx, t, th.TestConfig, th.seedOp())
 
 	writerTypes := []struct {
 		name     string
@@ -131,7 +127,7 @@ func (th *TestHandler) IcebergFullLoadAndCDC(
 ) error {
 	t.Log("Starting Iceberg Full load + CDC tests")
 
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "iceberg")
 
 	dbTestCases := []syncTestCase{
 		{
@@ -139,21 +135,21 @@ func (th *TestHandler) IcebergFullLoadAndCDC(
 			operation: "",
 			useState:  false,
 			opSymbol:  "r",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation(th.seedOp()),
 		},
 		{
 			name:      "CDC - insert",
 			operation: "insert",
 			useState:  true,
 			opSymbol:  "c",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation("insert"),
 		},
 		{
 			name:      "CDC - update",
-			operation: "update",
+			operation: "cdc_update",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedCDCUpdatedData(),
+			expected:  th.expectedRowsForOperation("cdc_update"),
 		},
 		{
 			name:      "CDC - delete",
@@ -170,14 +166,14 @@ func (th *TestHandler) IcebergFullLoadAndCDC(
 			operation: "",
 			useState:  false,
 			opSymbol:  "c",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation(th.seedOp()),
 		},
 		{
 			name:      "CDC - strict - update",
 			operation: "update",
 			useState:  true,
 			opSymbol:  "c",
-			expected:  th.ExpectedUpdatedData(),
+			expected:  th.expectedRowsForOperation("update"),
 		},
 	}
 
@@ -193,14 +189,14 @@ func (th *TestHandler) IcebergFullLoadAndCDC(
 				operation: "",
 				useState:  false,
 				opSymbol:  "c",
-				expected:  th.ExpectedData(),
+				expected:  th.expectedRowsForOperation(th.seedOp()),
 			},
 			{
 				name:      "CDC - strict - update",
 				operation: updateOp,
 				useState:  true,
 				opSymbol:  "u",
-				expected:  th.ExpectedUpdatedData(),
+				expected:  th.expectedRowsForOperation(updateOp),
 			},
 		}
 		if !th.SkipTombstone {
@@ -221,7 +217,7 @@ func (th *TestHandler) IcebergFullLoadAndCDC(
 	for _, tc := range testCases {
 		if scenario.runCase(t, tc.name, func(t *testing.T) {
 			// schema evolution
-			if tc.operation == "update" {
+			if tc.operation == "update" || tc.operation == "cdc_update" {
 				if !th.SkipSchemaEvolution {
 					th.ExecuteQuery(ctx, t, th.TestConfig, "evolve-schema")
 				}
@@ -264,7 +260,7 @@ func (th *TestHandler) ParquetFullLoadAndCDC(
 ) error {
 	t.Log("Starting Parquet Full load + CDC tests")
 
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "parquet")
 	if err := testutils.DeleteParquetTables(t, th.DestinationDB, th.TableNames()); err != nil {
 		return err
 	}
@@ -275,21 +271,21 @@ func (th *TestHandler) ParquetFullLoadAndCDC(
 			operation: "",
 			useState:  false,
 			opSymbol:  "r",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation(th.seedOp()),
 		},
 		{
 			name:      "CDC - insert",
 			operation: "insert",
 			useState:  true,
 			opSymbol:  "c",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation("insert"),
 		},
 		{
 			name:      "CDC - update",
-			operation: "update",
+			operation: "cdc_update",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedCDCUpdatedData(),
+			expected:  th.expectedRowsForOperation("cdc_update"),
 		},
 		{
 			name:      "CDC - delete",
@@ -306,14 +302,14 @@ func (th *TestHandler) ParquetFullLoadAndCDC(
 			operation: "",
 			useState:  false,
 			opSymbol:  "c",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation(th.seedOp()),
 		},
 		{
 			name:      "CDC - strict - update",
 			operation: "update",
 			useState:  true,
 			opSymbol:  "c",
-			expected:  th.ExpectedUpdatedData(),
+			expected:  th.expectedRowsForOperation("update"),
 		},
 	}
 
@@ -329,14 +325,14 @@ func (th *TestHandler) ParquetFullLoadAndCDC(
 				operation: "",
 				useState:  false,
 				opSymbol:  "u",
-				expected:  th.ExpectedData(),
+				expected:  th.expectedRowsForOperation(th.seedOp()),
 			},
 			{
 				name:      "CDC - strict - update",
 				operation: updateOp,
 				useState:  true,
 				opSymbol:  "u",
-				expected:  th.ExpectedUpdatedData(),
+				expected:  th.expectedRowsForOperation(updateOp),
 			},
 		}
 		if !th.SkipTombstone {
@@ -356,7 +352,7 @@ func (th *TestHandler) ParquetFullLoadAndCDC(
 	for _, tc := range testCases {
 		if scenario.runCase(t, tc.name, func(t *testing.T) {
 			// schema evolution
-			if tc.operation == "update" {
+			if tc.operation == "update" || tc.operation == "cdc_update" {
 				if !th.SkipSchemaEvolution {
 					th.ExecuteQuery(ctx, t, th.TestConfig, "evolve-schema")
 				}
@@ -396,7 +392,7 @@ func (th *TestHandler) IcebergFullLoadAndIncremental(
 ) error {
 	t.Log("Starting Iceberg Full load + Incremental tests")
 
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "iceberg")
 
 	// Patch the catalog: set sync_mode = incremental, cursor_field = "id"
 	if err := th.updateStreamsConfig("incremental"); err != nil {
@@ -410,21 +406,21 @@ func (th *TestHandler) IcebergFullLoadAndIncremental(
 			operation: "",
 			useState:  false,
 			opSymbol:  "r",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation(th.seedOp()),
 		},
 		{
 			name:      "Incremental - insert",
 			operation: "insert",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation("insert"),
 		},
 		{
 			name:      "Incremental - update",
 			operation: "update",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedUpdatedData(),
+			expected:  th.expectedRowsForOperation("update"),
 		},
 	}
 
@@ -434,7 +430,7 @@ func (th *TestHandler) IcebergFullLoadAndIncremental(
 	for _, tc := range incrementalTestCases {
 		if scenario.runCase(t, tc.name, func(t *testing.T) {
 			// schema evolution
-			if tc.operation == "update" {
+			if tc.operation == "update" || tc.operation == "cdc_update" {
 				if !th.SkipSchemaEvolution {
 					th.ExecuteQuery(ctx, t, th.TestConfig, "evolve-schema")
 				}
@@ -479,7 +475,7 @@ func (th *TestHandler) ParquetFullLoadAndIncremental(
 ) error {
 	t.Log("Starting Parquet Full load + Incremental tests")
 
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "parquet")
 	if err := testutils.DeleteParquetTables(t, th.DestinationDB, th.TableNames()); err != nil {
 		return err
 	}
@@ -496,21 +492,21 @@ func (th *TestHandler) ParquetFullLoadAndIncremental(
 			operation: "",
 			useState:  false,
 			opSymbol:  "r",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation(th.seedOp()),
 		},
 		{
 			name:      "Incremental - insert",
 			operation: "insert",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedData(),
+			expected:  th.expectedRowsForOperation("insert"),
 		},
 		{
 			name:      "Incremental - update",
 			operation: "update",
 			useState:  true,
 			opSymbol:  "u",
-			expected:  th.ExpectedUpdatedData(),
+			expected:  th.expectedRowsForOperation("update"),
 		},
 	}
 
@@ -520,7 +516,7 @@ func (th *TestHandler) ParquetFullLoadAndIncremental(
 	for _, tc := range incrementalTestCases {
 		if scenario.runCase(t, tc.name, func(t *testing.T) {
 			// schema evolution
-			if tc.operation == "update" {
+			if tc.operation == "update" || tc.operation == "cdc_update" {
 				if !th.SkipSchemaEvolution {
 					th.ExecuteQuery(ctx, t, th.TestConfig, "evolve-schema")
 				}

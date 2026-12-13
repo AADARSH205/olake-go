@@ -174,6 +174,7 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 
 	case "insert_2pc":
 		doc2 := bson.M{
+			"id":                    7, // the row key the expected rows name this document by
 			"id_bigint":             int64(123456789012345),
 			"id_int":                int32(100),
 			"id_timestamp":          time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC),
@@ -213,7 +214,11 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		_, err2 := collection.InsertOne(ctx, doc2)
 		require.NoError(t, err2, "Failed to insert document (insert_2pc)")
 
-	case "update":
+	case "post_recovery":
+		// the 2PC suite's sync after recovery reads what is already in the source
+		return
+
+	case "update", "cdc_update":
 		updateCDCDocument(ctx, t, collection, "updated varchar")
 
 	case "delete":
@@ -286,6 +291,7 @@ func insertCDCDocuments(ctx context.Context, t *testing.T, collection *mongo.Col
 	t.Helper()
 	// Insert the same data as the add operation
 	doc := bson.M{
+		"id":                    6, // the row key the expected rows name this document by
 		"id_bigint":             int64(123456789012345),
 		"id_int":                int32(100),
 		"id_timestamp":          time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC),
@@ -413,6 +419,35 @@ func insertTestData(ctx context.Context, t *testing.T, collection *mongo.Collect
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
+// mongodbRowKey is the field the expected rows are keyed by: the id every seeded and inserted document is
+// written with. It is not _id, which MongoDB generates at insert.
+const mongodbRowKey = "id"
+
+// setMongoExpectedRows sets the rows each step of the sync suites writes: the backfill writes the seed documents
+// 1..5, "insert" adds document 6, and "update" rewrites document 1.
+func setMongoExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mongodbRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedMongoData, testutils.Keys(1, 5)),
+		"insert":     testutils.RowsOf(ExpectedMongoData, []any{6}),
+		"update":     testutils.RowsOf(ExpectedUpdatedData, []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedData, []any{1}),
+	}
+}
+
+// setMongo2PCExpectedRows sets the rows each step of the 2PC suite writes (tests/testutils/integration/2pc.go): the
+// backfill writes the seed documents 1..5, "insert" adds document 6, and "insert_2pc" adds document 7, which the sync after
+// recovery writes. The recovery sync itself writes no new document. The 2PC suite runs no update.
+func setMongo2PCExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mongodbRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":           testutils.RowsOf(ExpectedMongoData, testutils.Keys(1, 5)),
+		"insert":        testutils.RowsOf(ExpectedMongoData, []any{6}),
+		"post_recovery": testutils.RowsOf(ExpectedMongoData, []any{7}),
+	}
+}
+
+// ExpectedMongoData is the base row: what every seed document and inserted document holds.
 var ExpectedMongoData = map[string]interface{}{
 	"id_bigint":             int64(123456789012345),
 	"id_int":                int32(100),
