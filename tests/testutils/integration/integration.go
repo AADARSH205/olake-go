@@ -215,6 +215,29 @@ func (th *TestHandler) ResetCatalog(t *testing.T, syncMode string, unpartitioned
 	}
 	_, err := th.RenderCatalog("", tables)
 	require.NoError(t, err, "failed to render the catalog")
+	// The templates also select streams discover writes but no suite syncs (MSSQL's CDC table
+	// systranschemas): keep only the handler's tables in the namespace's selection.
+	err = th.Catalog().Edit(func(doc map[string]interface{}) error {
+		keep := map[string]bool{}
+		for _, spec := range th.tables() {
+			keep[testutils.NormalizeStreamName(th.Driver, th.TableName(spec.Key))] = true
+		}
+		selected, _ := doc["selected_streams"].(map[string]interface{})
+		entries, _ := selected[th.Namespace].([]interface{})
+		var kept []interface{}
+		for _, raw := range entries {
+			if entry, ok := raw.(map[string]interface{}); ok && keep[fmt.Sprint(entry["stream_name"])] {
+				kept = append(kept, entry)
+				delete(keep, fmt.Sprint(entry["stream_name"]))
+			}
+		}
+		if len(keep) > 0 {
+			return fmt.Errorf("streams %v are not selected in namespace %q", slices.Sorted(maps.Keys(keep)), th.Namespace)
+		}
+		selected[th.Namespace] = kept
+		return nil
+	})
+	require.NoError(t, err, "failed to keep only the suite's tables selected")
 	require.NoError(t, th.IsolateDestinationDB(), "failed to isolate the destination database in the catalog")
 	for _, spec := range th.tables() {
 		name := th.TableName(spec.Key)

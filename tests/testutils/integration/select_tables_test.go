@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -125,6 +126,47 @@ func TestResetCatalogRendersSyncModeAndCursor(t *testing.T) {
 				if stream["cursor_field"] != tc.cursors[name] {
 					t.Errorf("%s cursor_field = %v, want %v", name, stream["cursor_field"], tc.cursors[name])
 				}
+			}
+		})
+	}
+}
+
+// ResetCatalog keeps only the handler's tables selected: a stream the template also selects (like
+// MSSQL's systranschemas) is left out of selected_streams, under streams v1 and v2, and stays
+// listed in streams.
+func TestResetCatalogSelectsOnlyTheHandlersTables(t *testing.T) {
+	selected := `{"partition_regex":"","stream_name":"test_table_olake_${table}_${suite}","sync_mode":"${sync_mode:-cdc}"},{"partition_regex":"","stream_name":"systranschemas","sync_mode":"cdc"}`
+	streams := `[{"stream":{"name":"test_table_olake_${table}_${suite}","namespace":"ns","selectable_columns":["id"]}},{"stream":{"name":"systranschemas","namespace":"ns","selectable_columns":["id"]}}]`
+	for _, streamsV1 := range []bool{true, false} {
+		t.Run(fmt.Sprintf("streams_v1=%t", streamsV1), func(t *testing.T) {
+			dir := t.TempDir()
+			files := map[string]string{
+				"available_streams.template.json": `{"streams":` + streams + `}`,
+				"selected_streams.template.json":  `{"ns":[` + selected + `]}`,
+			}
+			if streamsV1 {
+				files = map[string]string{"streams.template.json": `{"selected_streams":{"ns":[` + selected + `]},"streams":` + streams + `}`}
+			}
+			for name, body := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg := &testutils.TestConfig{Driver: "mssql", Suite: "s", Namespace: "ns", StreamsV1: streamsV1, TestWorkingDir: dir}
+			cfg.Tables = map[string]*testutils.TableSpec{"mssql": {ExpectedData: rowOf("a")}}
+			th := &TestHandler{TestConfig: cfg}
+
+			th.ResetCatalog(t, "cdc", false)
+
+			doc, err := th.Catalog().Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := selectedEntries(t, th); len(got) != 1 || got["test_table_olake_mssql_s"] == nil {
+				t.Errorf("selected streams = %v, want only test_table_olake_mssql_s", got)
+			}
+			if testutils.AvailableStreamEntry(doc, "ns", "systranschemas") == nil {
+				t.Errorf("systranschemas must stay listed in streams")
 			}
 		})
 	}
