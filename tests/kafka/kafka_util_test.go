@@ -16,6 +16,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/datazip-inc/olake/tests/testutils"
+	"github.com/datazip-inc/olake/tests/testutils/constants"
 	"github.com/datazip-inc/olake/tests/testutils/require"
 	"github.com/linkedin/goavro/v2"
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -26,7 +27,6 @@ import (
 
 const (
 	partitionCount             = 5
-	rebalanceBulkMessageCount  = 100_000
 	rebalanceBulkPartition     = int32(0)
 	rebalanceBulkBatchSize     = 500
 	kafkaJSONIntegrationBroker = "127.0.0.1:29092"
@@ -386,8 +386,8 @@ func addJSONMessages(ctx context.Context, t *testing.T, client *kgo.Client, topi
 func addRebalanceBulkMessages(ctx context.Context, t *testing.T, client *kgo.Client, topic string) {
 	t.Helper()
 
-	for written := 0; written < rebalanceBulkMessageCount; written += rebalanceBulkBatchSize {
-		batchCount := min(rebalanceBulkBatchSize, rebalanceBulkMessageCount-written)
+	for written := 0; written < constants.RebalanceMessageCount; written += rebalanceBulkBatchSize {
+		batchCount := min(rebalanceBulkBatchSize, constants.RebalanceMessageCount-written)
 		records := make([]*kgo.Record, batchCount)
 		for i := range records {
 			offset := int64(written + i)
@@ -402,7 +402,7 @@ func addRebalanceBulkMessages(ctx context.Context, t *testing.T, client *kgo.Cli
 			writeMessagesWithRetry(ctx, t, client, record)
 		}
 	}
-	t.Logf("Added %d messages to topic '%s' on partition %d", rebalanceBulkMessageCount, topic, rebalanceBulkPartition)
+	t.Logf("Added %d messages to topic '%s' on partition %d", constants.RebalanceMessageCount, topic, rebalanceBulkPartition)
 }
 
 func suiteConsumerGroup(t *testing.T, conf *testutils.TestConfig) string {

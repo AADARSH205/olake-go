@@ -279,3 +279,104 @@ func TestRenderCatalogWrapsSelectedStreams(t *testing.T) {
 		t.Fatalf("set entry = %v, want %v", got, want)
 	}
 }
+
+// writeTemplates writes the named catalog templates into a new directory and returns it.
+func writeTemplates(t *testing.T, templates map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range templates {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// selectedColumnsPlaceholders is the selected_columns a template writes for the table's stream.
+const selectedColumnsPlaceholders = `"selected_columns":{"columns":"${selected_columns}","sync_new_columns":true}`
+
+// Under streams v2 ${selected_columns} renders the stream's selectable_columns minus the excluded
+// names, and with nothing excluded selected_columns is left out, as discover leaves it out.
+func TestRenderCatalogSelectedColumnsStreamsV2(t *testing.T) {
+	dir := writeTemplates(t, map[string]string{
+		"available_streams.template.json": `{"streams":[{"stream":{"name":"test_table_olake_${table}_${suite}","namespace":"ns","selectable_columns":["id","x","y","_olake_id"]}}]}`,
+		"selected_streams.template.json":  `{"ns":[{"stream_name":"test_table_olake_${table}_${suite}",` + selectedColumnsPlaceholders + `}]}`,
+	})
+	cfg := &TestConfig{Driver: "a", Suite: "s", Namespace: "ns", TestWorkingDir: dir}
+	catalog, err := cfg.RenderCatalog("", []CatalogTable{{Key: "a"}, {Key: "b", ExcludedColumns: []string{"x", "y"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := catalog.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := SelectedStreamEntry(doc, "ns", "test_table_olake_a_s"), map[string]interface{}{"stream_name": "test_table_olake_a_s"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("entry with nothing excluded = %v, want %v", got, want)
+	}
+	columnsOf := func(stream string) interface{} {
+		return SelectedStreamEntry(doc, "ns", stream)["selected_columns"]
+	}
+	want := map[string]interface{}{"columns": []interface{}{"id", "_olake_id"}, "sync_new_columns": true}
+	if got := columnsOf("test_table_olake_b_s"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected_columns with x and y excluded = %v, want %v", got, want)
+	}
+}
+
+// Under streams v1 ${selected_columns} always renders the list, as discover writes every column
+// there: the stream's selectable_columns, minus the excluded names. Another stream of the template is
+// left as it is.
+func TestRenderCatalogSelectedColumnsStreamsV1(t *testing.T) {
+	dir := writeTemplates(t, map[string]string{
+		"streams.template.json": `{"selected_streams":{"ns":[{"stream_name":"test_table_olake_${table}_${suite}",` + selectedColumnsPlaceholders + `},{"stream_name":"other","selected_columns":{"columns":["id","x"],"sync_new_columns":false}}]},"streams":[{"stream":{"name":"test_table_olake_${table}_${suite}","namespace":"ns","selectable_columns":["id","x","y"]}},{"stream":{"name":"other","namespace":"ns","selectable_columns":["id","x"]}}]}`,
+	})
+	cfg := &TestConfig{Driver: "a", Suite: "s", Namespace: "ns", StreamsV1: true, TestWorkingDir: dir}
+	catalog, err := cfg.RenderCatalog("", []CatalogTable{{Key: "a"}, {Key: "b", ExcludedColumns: []string{"x"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := catalog.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	columnsOf := func(stream string) interface{} {
+		return SelectedStreamEntry(doc, "ns", stream)["selected_columns"]
+	}
+	want := map[string]interface{}{"columns": []interface{}{"id", "x", "y"}, "sync_new_columns": true}
+	if got := columnsOf("test_table_olake_a_s"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected_columns with nothing excluded = %v, want %v", got, want)
+	}
+	want = map[string]interface{}{"columns": []interface{}{"id", "y"}, "sync_new_columns": true}
+	if got := columnsOf("test_table_olake_b_s"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected_columns with x excluded = %v, want %v", got, want)
+	}
+	want = map[string]interface{}{"columns": []interface{}{"id", "x"}, "sync_new_columns": false}
+	if got := columnsOf("other"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected_columns of another stream = %v, want it untouched: %v", got, want)
+	}
+}
+
+// An excluded name the stream does not have, and excluded columns for a template with no
+// ${selected_columns}, fail the render instead of syncing the column.
+func TestRenderCatalogSelectedColumnsFailures(t *testing.T) {
+	available := `{"streams":[{"stream":{"name":"test_table_olake_${table}_${suite}","namespace":"ns","selectable_columns":["id","x"]}}]}`
+	dir := writeTemplates(t, map[string]string{
+		"available_streams.template.json": available,
+		"selected_streams.template.json":  `{"ns":[{"stream_name":"test_table_olake_${table}_${suite}",` + selectedColumnsPlaceholders + `}]}`,
+	})
+	cfg := &TestConfig{Driver: "a", Suite: "s", Namespace: "ns", TestWorkingDir: dir}
+	if _, err := cfg.RenderCatalog("", []CatalogTable{{Key: "a", ExcludedColumns: []string{"typo"}}}); err == nil {
+		t.Fatal("an excluded column the stream does not have must fail the render")
+	}
+
+	cfg.TestWorkingDir = writeTemplates(t, map[string]string{
+		"available_streams.template.json": available,
+		"selected_streams.template.json":  `{"ns":[{"stream_name":"test_table_olake_${table}_${suite}"}]}`,
+	})
+	if _, err := cfg.RenderCatalog("", []CatalogTable{{Key: "a", ExcludedColumns: []string{"x"}}}); err == nil {
+		t.Fatal("excluded columns for a template with no ${selected_columns} must fail the render")
+	}
+	if _, err := cfg.RenderCatalog("", []CatalogTable{{Key: "a"}}); err != nil {
+		t.Fatalf("a template with no ${selected_columns} and nothing excluded must render: %v", err)
+	}
+}

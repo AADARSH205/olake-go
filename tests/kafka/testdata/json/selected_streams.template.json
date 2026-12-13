@@ -3,12 +3,16 @@
         {
             "partition_regex": "${partition_regex:-}",
             "stream_name": "test_table_olake_${table}_${suite}",
-            "sync_mode": "strict_cdc",
+            "sync_mode": "${sync_mode:-strict_cdc}",
             "filter_config": "${filter_config}",
             "normalization": "${normalization}",
             "update_type": "${update_type}",
             "append_mode": "${append_mode}",
-            "dedup_keys": "${dedup_keys}"
+            "dedup_keys": "${dedup_keys}",
+            "selected_columns": {
+                "columns": "${selected_columns}",
+                "sync_new_columns": true
+            }
         }
     ]
 }

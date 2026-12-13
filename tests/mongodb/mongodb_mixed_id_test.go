@@ -151,11 +151,6 @@ func TestMongodbMixedIDSync(t *testing.T) {
 	_, err := cfg.RenderCatalog("", cfg.CatalogTables())
 	require.NoError(t, err, "failed to render the catalog")
 	require.NoError(t, cfg.IsolateDestinationDB(), "failed to isolate the destination database")
-	selections := make([]testutils.StreamSelection, 0, len(cfg.Tables))
-	for _, table := range cfg.TableNames() {
-		selections = append(selections, testutils.StreamSelection{Name: table})
-	}
-	require.NoError(t, testutils.UpdateSelectedStreams(cfg, cfg.Namespace, selections), "failed to select the streams")
 	// mixed _id types land in one destination column only when the data stays a JSON document
 	require.NoError(t, cfg.Catalog().Edit(func(doc map[string]any) error {
 		for _, table := range cfg.TableNames() {

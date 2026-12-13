@@ -2,6 +2,7 @@ package testutils
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -55,6 +56,9 @@ func (c *TestConfig) RenderCatalog(prefix string, tables []CatalogTable) (Catalo
 	if c.StreamsV1 {
 		files = []string{StreamsFile}
 	}
+	// The rendered available streams, whose selectable_columns the selected columns are taken from
+	// under streams v2. available_streams.json renders first.
+	var available map[string]interface{}
 	for _, file := range files {
 		var doc map[string]interface{}
 		for _, table := range tables {
@@ -69,7 +73,25 @@ func (c *TestConfig) RenderCatalog(prefix string, tables []CatalogTable) (Catalo
 			if file == SelectedStreamsFile {
 				other = map[string]interface{}{"selected_streams": other}
 			}
+			// ${selected_columns} renders empty; the table's columns are filled in here, from the
+			// stream's selectable_columns: under streams v2 those sit in the rendered available
+			// streams, and only excluded columns need a list (none leaves every column selected, as
+			// discover does); under streams v1 they sit in this document, and discover always writes
+			// the list.
+			if file == SelectedStreamsFile && len(table.ExcludedColumns) > 0 {
+				if err := c.fillSelectedColumns(other, available, table); err != nil {
+					return CatalogFiles{}, fmt.Errorf("failed to render %s for table %s: %s", file, table.Key, err)
+				}
+			}
+			if file == StreamsFile {
+				if err := c.fillSelectedColumns(other, other, table); err != nil {
+					return CatalogFiles{}, fmt.Errorf("failed to render %s for table %s: %s", file, table.Key, err)
+				}
+			}
 			if err := settleRenderedSettings(other); err != nil {
+				return CatalogFiles{}, fmt.Errorf("failed to render %s for table %s: %s", file, table.Key, err)
+			}
+			if err := c.checkExcludedColumns(other, table); err != nil {
 				return CatalogFiles{}, fmt.Errorf("failed to render %s for table %s: %s", file, table.Key, err)
 			}
 			if doc == nil {
@@ -81,8 +103,101 @@ func (c *TestConfig) RenderCatalog(prefix string, tables []CatalogTable) (Catalo
 		if err := writeJSONDoc(c.GetFilePath(prefix+file), doc); err != nil {
 			return CatalogFiles{}, err
 		}
+		if file == AvailableStreamsFile {
+			available = doc
+		}
 	}
 	return c.catalogNamed(prefix), nil
+}
+
+// selectableColumns lists the columns the table's stream selects: the selectable_columns of the
+// stream in columnsFrom minus table.ExcludedColumns, nil when the stream has none and nothing is
+// excluded. An excluded name the stream does not have fails the render.
+func (c *TestConfig) selectableColumns(table CatalogTable, columnsFrom map[string]interface{}) ([]string, error) {
+	streamName := NormalizeStreamName(c.Driver, c.TableName(table.Key))
+	var selectable []string
+	streams, _ := columnsFrom["streams"].([]interface{})
+	for _, raw := range streams {
+		wrapper, _ := raw.(map[string]interface{})
+		stream, _ := wrapper["stream"].(map[string]interface{})
+		if stream == nil || stream["name"] != streamName {
+			continue
+		}
+		columns, _ := stream["selectable_columns"].([]interface{})
+		for _, column := range columns {
+			selectable = append(selectable, fmt.Sprint(column))
+		}
+		break
+	}
+	if len(selectable) == 0 {
+		if len(table.ExcludedColumns) > 0 {
+			return nil, fmt.Errorf("excluded columns %v are set, but stream %s has no selectable_columns", table.ExcludedColumns, streamName)
+		}
+		return nil, nil
+	}
+	for _, name := range table.ExcludedColumns {
+		if !slices.Contains(selectable, name) {
+			return nil, fmt.Errorf("excluded column %q is not a column of stream %s, which has %v", name, streamName, selectable)
+		}
+	}
+	return slices.DeleteFunc(selectable, func(column string) bool {
+		return slices.Contains(table.ExcludedColumns, column)
+	}), nil
+}
+
+// fillSelectedColumns writes the table's columns (see selectableColumns), read from the streams in
+// columnsFrom, into the selected_columns of the table's entry in doc, where ${selected_columns}
+// rendered empty. Another stream of the template is left as it is.
+func (c *TestConfig) fillSelectedColumns(doc, columnsFrom map[string]interface{}, table CatalogTable) error {
+	columns, err := c.selectableColumns(table, columnsFrom)
+	if err != nil || len(columns) == 0 {
+		return err
+	}
+	streamName := NormalizeStreamName(c.Driver, c.TableName(table.Key))
+	selected, _ := doc["selected_streams"].(map[string]interface{})
+	for namespace := range selected {
+		entry := SelectedStreamEntry(doc, namespace, streamName)
+		if entry == nil {
+			continue
+		}
+		selectedColumns, _ := entry["selected_columns"].(map[string]interface{})
+		if _, isPlaceholder := selectedColumns["columns"].(string); isPlaceholder {
+			list := make([]interface{}, 0, len(columns))
+			for _, column := range columns {
+				list = append(list, column)
+			}
+			selectedColumns["columns"] = list
+		}
+	}
+	return nil
+}
+
+// checkExcludedColumns fails when an excluded column is still selected in the rendered catalog: the
+// template of the table's stream has no ${selected_columns}, so the sync would carry the column.
+func (c *TestConfig) checkExcludedColumns(doc map[string]interface{}, table CatalogTable) error {
+	selected, holdsSelection := doc["selected_streams"].(map[string]interface{})
+	if !holdsSelection || len(table.ExcludedColumns) == 0 {
+		return nil
+	}
+	streamName := NormalizeStreamName(c.Driver, c.TableName(table.Key))
+	for namespace := range selected {
+		entry := SelectedStreamEntry(doc, namespace, streamName)
+		if entry == nil {
+			continue
+		}
+		selectedColumns, _ := entry["selected_columns"].(map[string]interface{})
+		columns, _ := selectedColumns["columns"].([]interface{})
+		if len(columns) == 0 {
+			return fmt.Errorf("excluded columns %v are set, but stream %s selects every column: its template has no ${selected_columns}", table.ExcludedColumns, streamName)
+		}
+		for _, column := range columns {
+			if slices.Contains(table.ExcludedColumns, fmt.Sprint(column)) {
+				return fmt.Errorf("excluded column %v is still selected in stream %s: its template has no ${selected_columns}", column, streamName)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("excluded columns %v are set, but stream %s has no selected_streams entry", table.ExcludedColumns, streamName)
 }
 
 // settleRenderedSettings finishes the settings a placeholder cannot spell on its own. A
@@ -91,7 +206,9 @@ func (c *TestConfig) RenderCatalog(prefix string, tables []CatalogTable) (Catalo
 //   - cursor_field, update_type, filter_config, normalization, append_mode and dedup_keys that
 //     rendered empty are dropped, because olake leaves an unset one out of the catalog;
 //   - normalization and append_mode become booleans, filter_config the JSON object it spells,
-//     dedup_keys and source_defined_primary_key the list of their comma-separated names.
+//     dedup_keys and source_defined_primary_key the list of their comma-separated names;
+//   - selected_columns gets the list of its comma-separated columns, and is dropped when its
+//     columns rendered empty.
 func settleRenderedSettings(doc map[string]interface{}) error {
 	names := func(text string) []interface{} {
 		list := []interface{}{}
@@ -122,6 +239,15 @@ func settleRenderedSettings(doc map[string]interface{}) error {
 		}
 		if text, isText := entry["source_defined_primary_key"].(string); isText {
 			entry["source_defined_primary_key"] = names(text)
+		}
+		if selectedColumns, ok := entry["selected_columns"].(map[string]interface{}); ok {
+			if text, isText := selectedColumns["columns"].(string); isText {
+				if text == "" {
+					delete(entry, "selected_columns")
+				} else {
+					selectedColumns["columns"] = names(text)
+				}
+			}
 		}
 		if filter, isText := entry["filter_config"].(string); isText {
 			parsed, err := ParseJSONDoc([]byte(filter))

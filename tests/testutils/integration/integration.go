@@ -31,8 +31,6 @@ type TestHandler struct {
 	ParquetTypeMapping      map[string]string
 	DedupKeys               []string
 	UpsertAddOp             string
-	UpsertUpdateOp          string
-	SkipTombstone           bool
 	MultiTableSource        *MultiTableSource // the driver's source access for TestMultiTableCDC; nil for drivers that do not run it
 }
 
@@ -155,9 +153,9 @@ func (th *TestHandler) tables() []testutils.TableSpec {
 }
 
 // catalogTables lists the handler's tables for a render. withSettings fills
-// each table's placeholders with what the suite sets: its partition regex and filter, normalization
-// on, and the suite's primary key and dedup keys when it has them. Without it they render the
-// template's defaults.
+// each table's placeholders with what the suite sets: its partition regex, filter and excluded
+// columns, normalization on, and the suite's primary key and dedup keys when it has them. Without it
+// they render the template's defaults.
 func (th *TestHandler) catalogTables(withSettings bool) []testutils.CatalogTable {
 	var list []testutils.CatalogTable
 	for _, spec := range th.tables() {
@@ -167,6 +165,7 @@ func (th *TestHandler) catalogTables(withSettings bool) []testutils.CatalogTable
 			normalized, upsert := true, false
 			table.PartitionRegex = settings.PartitionRegex
 			table.FilterConfig = settings.FilterConfig
+			table.ExcludedColumns = settings.ExcludedColumns
 			table.Normalization = &normalized
 			if settings.PrimaryKey != "" {
 				table.PrimaryKey = []string{settings.PrimaryKey}
@@ -181,21 +180,40 @@ func (th *TestHandler) catalogTables(withSettings bool) []testutils.CatalogTable
 	return list
 }
 
-// resetTable drops, creates and seeds every table, then resets the catalog so the scenario starts fresh
-func (th *TestHandler) resetTable(ctx context.Context, t *testing.T) {
+// resetTable drops, creates and seeds every table, then resets the catalog in syncMode so the scenario starts fresh
+func (th *TestHandler) resetTable(ctx context.Context, t *testing.T, syncMode string) {
 	th.ExecuteQuery(ctx, t, th.TestConfig, "drop")
 	th.ExecuteQuery(ctx, t, th.TestConfig, "create")
-	th.ExecuteQuery(ctx, t, th.TestConfig, testutils.Ternary(len(th.DedupKeys) > 0, testutils.Ternary(th.UpsertAddOp != "", th.UpsertAddOp, "upsert_add"), "add").(string))
-	th.resetCatalog(t)
+	th.ExecuteQuery(ctx, t, th.TestConfig, th.seedOp())
+	th.ResetCatalog(t, syncMode, false)
 }
 
-// resetCatalog renders the catalog from its templates with the suite's settings and empties the table
+// seedOp is the operation that seeds the suite's source rows: its upsert seed when it has dedup keys.
+func (th *TestHandler) seedOp() string {
+	return testutils.Ternary(len(th.DedupKeys) > 0, testutils.Ternary(th.UpsertAddOp != "", th.UpsertAddOp, "upsert_add"), "add").(string)
+}
+
+// ResetCatalog renders the catalog from its templates with the suite's settings and empties the table
 // index, so a scenario never inherits another scenario's catalog edits or index entries. Only the
 // handler's tables stay selected: that is how a suite that drives one table of a larger template
-// leaves the others out.
-func (th *TestHandler) resetCatalog(t *testing.T) {
+// leaves the others out. Every stream gets syncMode as its sync_mode (cdc, strict_cdc, incremental
+// or full_refresh); an incremental stream also gets its table's CursorField as its cursor_field.
+// With unpartitioned set, every table is rendered with no partition regex and no filter config and
+// keeps only its excluded columns, for a sync that must land each table in one writer, unfiltered.
+func (th *TestHandler) ResetCatalog(t *testing.T, syncMode string, unpartitioned bool) {
 	t.Helper()
-	_, err := th.RenderCatalog("", th.catalogTables(true))
+	require.NotEmpty(t, syncMode, "ResetCatalog needs the sync mode the streams run in")
+	tables := th.catalogTables(true)
+	for i := range tables {
+		tables[i].SyncMode = syncMode
+		if syncMode == "incremental" {
+			tables[i].CursorField = th.Tables[tables[i].Key].CursorField
+		}
+		if unpartitioned {
+			tables[i].PartitionRegex, tables[i].FilterConfig = "", ""
+		}
+	}
+	_, err := th.RenderCatalog("", tables)
 	require.NoError(t, err, "failed to render the catalog")
 	require.NoError(t, th.IsolateDestinationDB(), "failed to isolate the destination database in the catalog")
 	for _, spec := range th.tables() {
@@ -207,7 +225,6 @@ func (th *TestHandler) resetCatalog(t *testing.T) {
 			require.NoError(t, setStreamUpsert(th.TestConfig, th.Namespace, name, th.DedupKeys), "failed to set stream upsert")
 		}
 	}
-	require.NoError(t, th.selectTablesWith(th.tables(), false), "failed to enable normalization and partition regex in the catalog")
 	require.NoError(t, os.RemoveAll(th.tableIndexHostDir()), "failed to clear table index")
 }
 
@@ -365,29 +382,6 @@ func (th *TestHandler) IcebergWriter(
 	return testFunc(ctx, t)
 }
 
-type syncTestCase struct {
-	name                     string
-	operation                string
-	useState                 bool
-	opSymbol                 string
-	expected                 map[string]map[string]interface{}   // each table's expected row, keyed by table key
-	preSetup                 []func(*testutils.TestConfig) error // host-side actions executed before the sync
-	verifyNoDuplicates       bool                                // if true, assert COUNT(*) == COUNT(DISTINCT _olake_id) after sync
-	expectedRowCountByOpType int64                               // when > 0, assert COUNT(DISTINCT _olake_id) == this value (catches over-sync and under-sync)
-}
-
-// updateStreamsConfig runs updateStreamConfig on every table's stream. An incremental stream reads its own table's
-// cursor; any other mode clears cursor_field.
-func (th *TestHandler) updateStreamsConfig(syncMode string) error {
-	for _, spec := range th.tables() {
-		cursorField := testutils.Ternary(syncMode == "incremental", spec.CursorField, "").(string)
-		if err := updateStreamConfig(th.TestConfig, th.Namespace, th.TableName(spec.Key), syncMode, cursorField); err != nil {
-			return fmt.Errorf("failed to set sync mode %s on %s: %w", syncMode, th.TableName(spec.Key), err)
-		}
-	}
-	return nil
-}
-
 // deleteParquetFiles deletes the parquet data files of each of specs' tables from the destination.
 func (th *TestHandler) deleteParquetFiles(t *testing.T, specs []testutils.TableSpec) error {
 	for _, spec := range specs {
@@ -396,20 +390,6 @@ func (th *TestHandler) deleteParquetFiles(t *testing.T, specs []testutils.TableS
 		}
 	}
 	return nil
-}
-
-// updateStreamConfig sets sync_mode and cursor_field for the stream identified by namespace+name:
-// on its selected_streams entry, which takes priority over streams[], or on streams[] under
-// streams v1, whose selected_streams has no such fields.
-func updateStreamConfig(config *testutils.TestConfig, namespace, streamName, syncMode, cursorField string) error {
-	edit := func(entry map[string]interface{}) {
-		entry["sync_mode"] = syncMode
-		entry["cursor_field"] = cursorField
-	}
-	if config.StreamsV1 {
-		return editStream(config, namespace, streamName, edit)
-	}
-	return editSelectedStream(config, namespace, streamName, edit)
 }
 
 // updateStreamPrimaryKey sets source_defined_primary_key on the stream identified by

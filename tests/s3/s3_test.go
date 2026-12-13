@@ -83,7 +83,10 @@ func TestS3Sync(t *testing.T) {
 	for _, variant := range S3TestVariants {
 		t.Run(variant.Name, func(t *testing.T) {
 			t.Parallel()
-			s3SyncConfig(t, variant).TestSync(t)
+			cfg := s3SyncConfig(t, variant)
+			cfg.TestSync(t, []integration.SyncRun{
+				{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+			})
 		})
 	}
 }
@@ -154,7 +157,9 @@ func TestS3DecimalSync(t *testing.T) {
 				t.Parallel()
 				cfg := s3SyncConfig(t, variant)
 				tc.configure(cfg)
-				cfg.TestCommonSync(t)
+				cfg.TestCommonSync(t, []integration.SyncRun{
+					{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+				})
 				if !testutils.KeepTestData() {
 					cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
 				}

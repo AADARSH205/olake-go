@@ -38,3 +38,7 @@ var SkipCDCDrivers = []DriverType{Oracle, DB2, S3}
 // UppercaseStreamDrivers are drivers whose sources name objects in uppercase, so discover writes
 // uppercase stream names and a test patching streams.json by name must match that casing.
 var UppercaseStreamDrivers = []DriverType{Oracle, DB2}
+
+// RebalanceMessageCount is how many messages the Kafka rebalance seed writes, and so how many distinct rows the
+// rebalance suite expects. Like SkipCDCDrivers, this is test-side data, not an olake contract.
+const RebalanceMessageCount = 100_000
