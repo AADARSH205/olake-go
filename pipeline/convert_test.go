@@ -24,8 +24,8 @@ import (
 	"github.com/datazip-inc/olake/utils/typeutils"
 )
 
-// todayArrowType is today's Iceberg type → Arrow map (destination/iceberg/arrow-writer/utils.go
-// toArrowType), copied as the reference the pipeline's own map must agree with.
+// todayArrowType is the Iceberg type → Arrow map of earlier OLake versions, kept as the reference
+// the pipeline's own map must agree with.
 func todayArrowType(icebergType string) arrow.DataType {
 	switch icebergType {
 	case "boolean":
@@ -53,28 +53,27 @@ func todayArrowType(icebergType string) arrow.DataType {
 	}
 }
 
-// todayConvert is today's normalized path (destination/parquet FlattenAndCleanData, with
-// Iceberg's merge order): flatten with typeutils, the OLake columns merged, the stream's
-// discovered fields, Fields.Process over every record, then ReformatRecord.
-func todayConvert(t *testing.T, s types.StreamInterface, rows []types.RawRecord) (typeutils.Fields, []types.Record) {
+// todayConvert is the oracle's normalized path (oracle_test.go): flatten with the OLake columns
+// merged, seed the stream's discovered fields, process every record, then reformat.
+func todayConvert(t *testing.T, s types.StreamInterface, rows []types.RawRecord) (todayFields, []types.Record) {
 	t.Helper()
-	fields := typeutils.Fields{}
-	fields.FromSchema(s.Schema(), s.ResolveColumnName)
+	fields := todayFields{}
+	fields.fromSchema(s.Schema(), s.ResolveColumnName)
 	fl := typeutils.NewFlattener(s.ResolveColumnName)
 	out := make([]types.Record, len(rows))
 	for i := range rows {
 		flat := types.Record{}
 		require.NoError(t, fl.Flatten(&rows[i], flat)) // OLake columns merged
-		fields.Process(flat)
+		fields.process(flat)
 		out[i] = flat
 	}
 	for _, rec := range out {
-		require.NoError(t, typeutils.ReformatRecord(fields, rec))
+		require.NoError(t, fields.reformat(rec))
 	}
 	return fields, out
 }
 
-// todayValue is a value of today's converted row in goValue's form.
+// todayValue is a value of an oracle-converted row in goValue's form.
 func todayValue(v any) any {
 	switch v := v.(type) {
 	case time.Time:
@@ -112,7 +111,7 @@ func runV2(t *testing.T, e *fakeEngine, s types.StreamInterface, batch int64, ro
 	return e.table(s.ID())
 }
 
-// assertParity checks that v2 builds today's column types and values for rows.
+// assertParity checks that the pipeline builds the oracle's column types and values for rows.
 func assertParity(t *testing.T, s types.StreamInterface, rows []types.RawRecord) {
 	t.Helper()
 	e := &fakeEngine{}
@@ -341,6 +340,51 @@ func TestOptimisticBuildFastPath(t *testing.T) {
 	require.NoError(t, th.Close(context.Background(), nil))
 }
 
+// TestConvertExternalNanosecondColumns: timestamp_ns, timestamptz_ns and timestamp columns made
+// outside OLake take every timestamp value without an evolve, written in the column's own unit.
+func TestConvertExternalNanosecondColumns(t *testing.T) {
+	s := testStream("ns", map[string]types.DataType{"id": types.Int64, "ns": types.TimestampMicro,
+		"ns_local": types.TimestampMicro, "us_local": types.TimestampMicro})
+	settings, err := tableSettings(s)
+	require.NoError(t, err)
+	fields := settings.Schema.Fields()
+	for i := range fields {
+		switch fields[i].Name {
+		case "ns":
+			fields[i].Type = &arrow.TimestampType{Unit: arrow.Nanosecond, TimeZone: "UTC"}
+		case "ns_local":
+			fields[i].Type = &arrow.TimestampType{Unit: arrow.Nanosecond}
+		case "us_local":
+			fields[i].Type = &arrow.TimestampType{Unit: arrow.Microsecond}
+		}
+	}
+	e := &fakeEngine{initial: map[string]*arrow.Schema{s.ID(): arrow.NewSchema(fields, nil)}}
+	p := newTestPool(t, e, 100000, s)
+	th := newTestThread(t, p, s)
+	table := e.table(s.ID())
+
+	nanos := time.Date(2024, 1, 2, 3, 4, 5, 678901234, time.UTC)
+	seconds := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	rows := []types.RawRecord{
+		row(0, "c", map[string]any{"id": int64(0), "ns": nanos, "ns_local": nanos, "us_local": nanos}),
+		row(1, "c", map[string]any{"id": int64(1), "ns": seconds, "ns_local": seconds, "us_local": seconds}),
+	}
+	recs, err := th.toArrow(context.Background(), rows)
+	require.NoError(t, err)
+	defer releaseRecords(recs)
+	assert.Equal(t, 0, table.writerList()[0].evolves, "no evolve: every timestamp fits")
+	require.Len(t, recs, 1)
+	rec := recs[0]
+	value := func(name string, r int) arrow.Timestamp {
+		return rec.Column(rec.Schema().FieldIndices(name)[0]).(*array.Timestamp).Value(r)
+	}
+	assert.Equal(t, arrow.Timestamp(nanos.UnixNano()), value("ns", 0))
+	assert.Equal(t, arrow.Timestamp(nanos.UnixNano()), value("ns_local", 0))
+	assert.Equal(t, arrow.Timestamp(nanos.UnixMicro()), value("us_local", 0))
+	assert.Equal(t, arrow.Timestamp(seconds.UnixNano()), value("ns", 1))
+	require.NoError(t, th.Close(context.Background(), nil))
+}
+
 func TestOptimisticBuildNewColumn(t *testing.T) {
 	e := &fakeEngine{}
 	s := testStream("newcol", map[string]types.DataType{"id": types.Int64})
@@ -400,8 +444,6 @@ func TestOptimisticBuildMisfitAfterEvolve(t *testing.T) {
 	require.NoError(t, th.Push(context.Background(), row(0, "c", map[string]any{"n": "text"}), 1))
 	err := th.Close(context.Background(), nil)
 	require.ErrorContains(t, err, "batch doesn't fit the evolved schema: column [n]")
-	_, classed := destination.ClassOf(err)
-	assert.False(t, classed, "a plain error: a retry can't fix it")
 	w := e.table(s.ID()).writerList()[0]
 	assert.Equal(t, 0, w.commits)
 	assert.Equal(t, 1, w.aborts)
@@ -421,14 +463,8 @@ func TestOptimisticBuildEvolveRefused(t *testing.T) {
 	if err == nil {
 		err = th.Push(ctx, row(3, "c", map[string]any{"n": int64(4)}), 1)
 	}
-	require.Error(t, err)
-	class, ok := destination.ClassOf(err)
-	require.True(t, ok)
-	assert.Equal(t, destination.ClassSchemaConflict, class)
-	closeErr := th.Close(ctx, nil)
-	class, ok = destination.ClassOf(closeErr)
-	require.True(t, ok)
-	assert.Equal(t, destination.ClassSchemaConflict, class)
+	require.ErrorContains(t, err, "can't change")
+	require.ErrorContains(t, th.Close(ctx, nil), "can't change")
 	table := e.table(s.ID())
 	assert.Empty(t, table.commits())
 	assert.Equal(t, 1, table.writerList()[0].aborts)
@@ -544,7 +580,7 @@ func TestConvertNaNDecimalIsNull(t *testing.T) {
 	defer mem.AssertSize(t, 0)
 	b := array.NewDecimal128Builder(mem, &arrow.Decimal128Type{Precision: 10, Scale: 2})
 	defer b.Release()
-	// NaN is written as null, as the Parquet destination writes it today.
+	// NaN is written as null instead of failing the batch.
 	require.NoError(t, appendValueToBuilder(b, math.NaN()))
 	require.NoError(t, appendValueToBuilder(b, "NaN"))
 	require.NoError(t, appendValueToBuilder(b, decimal(t, types.DecimalOf(10, 2), "1.50")))
@@ -585,16 +621,15 @@ func TestWidenProposal(t *testing.T) {
 	assert.Equal(t, arrow.PrimitiveTypes.Int32, T.Field(0).Type, "T is not changed")
 }
 
-func TestConvertEvolveErrorWrapsAndKeepsClass(t *testing.T) {
-	e := &fakeEngine{writerSetup: func(w *fakeWriter) { w.evolveErr = destination.Transient(errors.New("catalog down")) }}
+func TestConvertEvolveErrorWraps(t *testing.T) {
+	cause := errors.New("catalog down")
+	e := &fakeEngine{writerSetup: func(w *fakeWriter) { w.evolveErr = cause }}
 	s := testStream("evolveerr", nil)
 	p := newTestPool(t, e, 10, s)
 	th := newTestThread(t, p, s)
 	_, err := th.toArrow(context.Background(), []types.RawRecord{row(0, "c", map[string]any{"x": 1})})
 	require.ErrorContains(t, err, "failed to evolve schema: catalog down")
-	class, ok := destination.ClassOf(err)
-	require.True(t, ok)
-	assert.Equal(t, destination.ClassTransient, class)
+	require.ErrorIs(t, err, cause)
 	require.NoError(t, th.Close(context.Background(), nil))
 }
 

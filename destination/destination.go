@@ -51,7 +51,7 @@ type Writer interface {
 	Abort(ctx context.Context) error
 
 	// EvolveSchema adds or widens columns for convert and returns the new table schema with field
-	// IDs. Returns SchemaConflict if the table can't take the change.
+	// IDs. Returns an error if the table can't take the change.
 	EvolveSchema(ctx context.Context, proposed *arrow.Schema) (*arrow.Schema, error)
 }
 

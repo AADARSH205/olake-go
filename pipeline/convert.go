@@ -50,7 +50,7 @@ func (t *Thread) toArrow(ctx context.Context, rows []types.RawRecord) ([]arrow.R
 		return t.convertRaw(T, rows)
 	}
 	chunks := split(rows, chunkCount(len(rows))) // contiguous, so chunk order is source order
-	cols := newColumns(T)                        // once per batch: a few fields, no cache
+	cols := newColumns(T)
 
 	// Almost every batch ends here: built once, with T.
 	start := time.Now()
@@ -71,7 +71,7 @@ func (t *Thread) toArrow(ctx context.Context, rows []types.RawRecord) ([]arrow.R
 	logger.Infof("Thread[%s]: evolving schema of stream[%s]: %d new or wider column(s)",
 		t.opts.ThreadID, t.stream.settings.Ref.Key, len(seen))
 	start = time.Now()
-	S, err := t.writer.EvolveSchema(ctx, widen(T, seen)) // SchemaConflict: the table can't
+	S, err := t.writer.EvolveSchema(ctx, widen(T, seen)) // an error: the table can't take it
 	t.metrics.since(&t.metrics.evolve, start)
 	t.metrics.evolutions.Add(1)
 	if err != nil {
@@ -95,7 +95,7 @@ func (t *Thread) toArrow(ctx context.Context, rows []types.RawRecord) ([]arrow.R
 // it saves.
 const chunkRows = 256
 
-// chunkCount is a fixed rule, no budget: one chunk per chunkRows rows, at most GOMAXPROCS chunks.
+// chunkCount is one chunk per chunkRows rows, at most GOMAXPROCS chunks.
 // A small batch is one chunk and starts no goroutine.
 func chunkCount(rows int) int {
 	return max(1, min(rows/chunkRows, runtime.GOMAXPROCS(0)))
@@ -271,26 +271,25 @@ func detect(cols *columns, row map[string]any, seen map[string]types.DataType) {
 // the common ancestor of T's type and the detected type. A column T lacks is appended, nullable,
 // with no field ID. The proposal goes to Writer.EvolveSchema, which returns the table's own
 // schema. Convert has no engine rules: whether the table may widen a column is the engine's
-// answer, and a refusal there is the SchemaConflict that fails the unit, as today.
+// answer, and a refusal there fails the unit.
 func widen(T *arrow.Schema, seen map[string]types.DataType) *arrow.Schema {
 	fields := T.Fields()
 	for _, name := range slices.Sorted(maps.Keys(seen)) { // sorted: the same proposal on every run
 		typ := seen[name]
 		if idx := T.FieldIndices(name); len(idx) > 0 {
 			f := &fields[idx[0]]
-			f.Type = arrowType(types.GetCommonAncestorType(olakeType(f.Type), typ))
+			f.Type = destination.ArrowType(types.GetCommonAncestorType(destination.OlakeType(f.Type), typ))
 			continue
 		}
-		fields = append(fields, arrow.Field{Name: name, Type: arrowType(typ), Nullable: true})
+		fields = append(fields, arrow.Field{Name: name, Type: destination.ArrowType(typ), Nullable: true})
 	}
 	return arrow.NewSchema(fields, nil)
 }
 
-// appendValueToBuilder appends one value to a column builder with today's conversions
-// (destination/iceberg/arrow-writer/utils.go appendValueToBuilder, copied). Two changes: a
-// timestamp is written in the column's own unit, and a NaN into a decimal column is null, as the
-// Parquet destination writes it today (typeutils.ReformatValue) instead of failing the batch as
-// the Iceberg writers do.
+// appendValueToBuilder appends one value to a column builder, converting it as earlier OLake
+// versions did so existing tables get the same values. A timestamp is written in the column's own
+// unit, and a NaN into a decimal column is null (as typeutils.ReformatValue makes it) instead of
+// failing the batch.
 func appendValueToBuilder(builder array.Builder, val any) error {
 	switch builder := builder.(type) {
 	case *array.BooleanBuilder:
@@ -356,7 +355,7 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 		}
 		builder.Append(unscaled)
 	case *array.StringBuilder:
-		// a map is JSON text, as today's raw path writes it
+		// a map is JSON text, as convertRaw writes it
 		if mapVal, ok := val.(map[string]any); ok {
 			jsonBytes, err := json.Marshal(mapVal)
 			if err != nil {
@@ -372,7 +371,7 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 	return nil
 }
 
-// timestampIn is t in a timestamp column's unit. arrowType makes every timestamp column µs; a
+// timestampIn is t in a timestamp column's unit. ArrowType makes every timestamp column µs; a
 // column the table already had in another unit keeps it.
 func timestampIn(unit arrow.TimeUnit, t time.Time) arrow.Timestamp {
 	switch unit {
@@ -435,7 +434,7 @@ func (t *Thread) buildRawChunk(T *arrow.Schema, fields []arrow.Field, rows []typ
 				// encoding/json, not a faster encoder: users read data with JSON functions, so the
 				// bytes must not change (sorted keys, HTML escaping, nulls kept, RFC 3339 times).
 				text, err := json.Marshal(r.Data)
-				if err != nil { // NaN or ±Inf: fails the batch, as today
+				if err != nil { // NaN or ±Inf fails the batch
 					return nil, destination.WriteFailure(fmt.Errorf("failed to marshal raw data: %w", err))
 				}
 				v = string(text)
@@ -458,9 +457,9 @@ func (t *Thread) buildRawChunk(T *arrow.Schema, fields []arrow.Field, rows []typ
 }
 
 // rawPartitionValue reads a partition column's value from the source row: by
-// PartitionField.Source, the text as written (Iceberg today), else by the resolved name (Parquet
-// today tries that first; they differ only when a source row has both keys). A column that is no
-// partition column, or a key the row lacks, is null.
+// PartitionField.Source, the text as written, else by the resolved name (the two differ only when
+// a source row has both keys). A column that is no partition column, or a key the row lacks, is
+// null.
 func (t *Thread) rawPartitionValue(r *types.RawRecord, column string) any {
 	for _, p := range t.stream.settings.Partition {
 		if p.Column != column {

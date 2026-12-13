@@ -259,7 +259,7 @@ func (t *fakeTable) evolve(proposed *arrow.Schema) (*arrow.Schema, error) {
 			continue
 		}
 		if !rule(cf.Type, pf.Type) {
-			return nil, destination.SchemaConflict(fmt.Errorf("column %s can't change from %s to %s", pf.Name, cf.Type, pf.Type))
+			return nil, fmt.Errorf("column %s can't change from %s to %s", pf.Name, cf.Type, pf.Type)
 		}
 		cf.Type = pf.Type
 		changed = true
@@ -580,7 +580,7 @@ func ids(rows []map[string]any) []string {
 	return out
 }
 
-// seqIDs is "0", "1", … "n-1".
+// seqIDs is n consecutive IDs starting at from, as strings.
 func seqIDs(from, n int) []string {
 	out := make([]string, n)
 	for i := range out {

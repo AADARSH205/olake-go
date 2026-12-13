@@ -38,6 +38,8 @@ import org.apache.iceberg.Transaction;
 import org.apache.iceberg.UpdateSchema;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.UpdateProperties;
+import org.apache.iceberg.exceptions.CommitFailedException;
+import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.io.BaseTaskWriter;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
@@ -45,7 +47,10 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.parquet.ParquetUtil;
+import org.apache.iceberg.types.Type;
+import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
+import org.apache.iceberg.util.Tasks;
 import io.olake.iceberg.tableIndex.TableIndexScanner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +62,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.olake.iceberg.rpc.RecordIngest.ArrowPayload;
+import io.olake.iceberg.rpc.RecordIngest.IcebergPayload;
 
 /**
  * Wrapper to perform operations on iceberg tables
@@ -147,6 +153,80 @@ public class IcebergTableOperator {
       LOGGER.warn("Extending schema of {}", icebergTable.name());
       us.commit();
     }
+  }
+
+  /** Retries, after the first try, of a schema commit that loses to a concurrent commit. */
+  static final int SCHEMA_UPDATE_RETRIES = 5;
+  private static final long SCHEMA_UPDATE_MIN_WAIT_MS = 100;
+  private static final long SCHEMA_UPDATE_MAX_WAIT_MS = 2_000;
+  private static final long SCHEMA_UPDATE_TOTAL_WAIT_MS = 60_000;
+
+  /**
+   * The Go writer's EVOLVE_SCHEMA: adds the proposed columns the table lacks and widens the ones
+   * it holds narrower, and changes nothing else. The caller writes the files, so no writer is
+   * completed, unlike {@link #applyFieldAddition}.
+   *
+   * <p>Each try refreshes the table, unions the proposal into its schema, and commits unless the
+   * result is the schema the table already has (someone applied it first). Field IDs come from
+   * the catalog through that commit. A try that loses to a concurrent commit is retried with
+   * backoff: on Glue, Hive and JDBC catalogs any commit to the table counts as a conflict, so a
+   * data commit landing between the refresh and the schema commit would otherwise fail the sync.
+   * A commit whose outcome is unknown is retried too, which is safe because a union already
+   * applied leaves nothing to commit. Borrowed from Kafka Connect's
+   * {@code SchemaUtils.applySchemaUpdates}.
+   *
+   * <p>Identifier fields are never touched. The proposal lists only the new or wider columns, and
+   * applyFieldAddition's {@code setIdentifierFields} on such a list would clear the table's key;
+   * an identifier column in the proposal is dropped from it, and fails the call if its type
+   * differs. A column the table holds keeps its nullability.
+   *
+   * @return the table's schema afterwards, with field IDs
+   * @throws IllegalArgumentException for a type Iceberg cannot parse, or a change it does not
+   *                                  allow (a long column proposed as string), never retried
+   */
+  public static Schema evolveSchema(Table table, List<IcebergPayload.SchemaField> proposed) {
+    Tasks.foreach(table)
+        .retry(SCHEMA_UPDATE_RETRIES)
+        .onlyRetryOn(CommitFailedException.class, CommitStateUnknownException.class)
+        .exponentialBackoff(SCHEMA_UPDATE_MIN_WAIT_MS, SCHEMA_UPDATE_MAX_WAIT_MS, SCHEMA_UPDATE_TOTAL_WAIT_MS, 2.0)
+        .run(t -> unionSchema(t, proposed));
+    return table.schema();
+  }
+
+  private static void unionSchema(Table table, List<IcebergPayload.SchemaField> proposed) {
+    table.refresh();
+    Schema current = table.schema();
+    UpdateSchema update = table.updateSchema().unionByNameWith(proposedChange(current, proposed));
+    // commit() writes new metadata even for a change that changes nothing
+    if (current.sameSchema(update.apply())) {
+      LOGGER.info("Schema of {} already holds the proposed columns", table.name());
+      return;
+    }
+    LOGGER.warn("Extending schema of {}", table.name());
+    update.commit();
+  }
+
+  /** The proposal as a schema to union: identifier columns left out, existing nullability kept. */
+  private static Schema proposedChange(Schema current, List<IcebergPayload.SchemaField> proposed) {
+    Set<Integer> identifierFieldIds = current.identifierFieldIds();
+    List<Types.NestedField> fields = new ArrayList<>(proposed.size());
+    // IDs here only keep the fields apart; the union assigns the table's own
+    int fieldId = 1;
+    for (IcebergPayload.SchemaField field : proposed) {
+      Type.PrimitiveType type = Types.fromPrimitiveString(field.getIceType());
+      Types.NestedField existing = current.asStruct().field(field.getKey());
+      if (existing != null && identifierFieldIds.contains(existing.fieldId())) {
+        if (!existing.type().equals(type)) {
+          throw new IllegalArgumentException(String.format(
+              "identifier field %s is %s and cannot change to %s", field.getKey(), existing.type(), type));
+        }
+        continue;
+      }
+      fields.add(existing == null || existing.isOptional()
+          ? Types.NestedField.optional(fieldId++, field.getKey(), type)
+          : Types.NestedField.required(fieldId++, field.getKey(), type));
+    }
+    return new Schema(fields);
   }
 
   /**
@@ -350,7 +430,8 @@ public class IcebergTableOperator {
   public void completeWriter() {
     try {
       if (writer == null) {
-        LOGGER.warn("no writer to complete");
+        // Go writes and uploads the files itself, so a commit normally finds no writer here.
+        LOGGER.debug("no writer to complete");
         return;
       }
       WriteResult writerResult = writer.complete();

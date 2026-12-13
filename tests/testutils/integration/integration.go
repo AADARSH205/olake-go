@@ -105,20 +105,25 @@ func (th *TestHandler) runSyncAndVerify(
 			}
 		}
 	case "parquet":
-		{
-			typeMapping := th.TypeMapping
-			if th.ParquetTypeMapping != nil {
-				typeMapping = th.ParquetTypeMapping
-			}
-			if evolvedSchema {
-				VerifyParquetSync(t, testTable, th.TestConfig.DestinationDB, th.UpdatedDestinationDataTypeSchema, typeMapping, th.DefaultCDCColumnsSchema, schema, opSymbol, th.TestConfig.Driver, isCDC, th.TestConfig.ColumnToExclude)
-			} else {
-				VerifyParquetSync(t, testTable, th.TestConfig.DestinationDB, th.DestinationDataTypeSchema, typeMapping, th.DefaultCDCColumnsSchema, schema, opSymbol, th.TestConfig.Driver, isCDC, th.TestConfig.ColumnToExclude)
-			}
-		}
+		th.verifyParquet(t, testTable, opSymbol, schema, evolvedSchema, isCDC)
 	}
 
 	return nil
+}
+
+// verifyParquet checks the opSymbol rows of the parquet files directly in folder, relative to the
+// destination database, against schema, and their column types against the suite's declared ones.
+func (th *TestHandler) verifyParquet(t *testing.T, folder, opSymbol string, schema map[string]interface{}, evolvedSchema, isCDC bool) {
+	t.Helper()
+	typeMapping := th.TypeMapping
+	if th.ParquetTypeMapping != nil {
+		typeMapping = th.ParquetTypeMapping
+	}
+	datatypeSchema := th.DestinationDataTypeSchema
+	if evolvedSchema {
+		datatypeSchema = th.UpdatedDestinationDataTypeSchema
+	}
+	VerifyParquetSync(t, folder, th.TestConfig.DestinationDB, datatypeSchema, typeMapping, th.DefaultCDCColumnsSchema, schema, opSymbol, th.TestConfig.Driver, isCDC, th.TestConfig.ColumnToExclude)
 }
 
 // destinationFile names the destination config a sync of this kind runs against. The iceberg one

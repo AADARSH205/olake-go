@@ -15,6 +15,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/scalar"
 
 	"github.com/datazip-inc/olake/constants"
+	"github.com/datazip-inc/olake/destination"
 	"github.com/datazip-inc/olake/types"
 	"github.com/datazip-inc/olake/utils/errs"
 	"github.com/datazip-inc/olake/utils/logger"
@@ -26,14 +27,12 @@ const codeFilterInvalid = "destination.filter_invalid"
 
 // The stream filter runs on the finished Arrow record, with Arrow's own compute kernels: one
 // boolean mask per record, then the filter kernel drops the rows. The record keeps its schema
-// pointer and field IDs (FilterRecordBatch builds its result with batch.Schema()). The results
-// are today's typeutils.FilterRecords results on converted values, as the Parquet destination
-// filters today.
+// pointer and field IDs (FilterRecordBatch builds its result with batch.Schema()). It keeps the
+// same rows as the row filter of earlier OLake versions run on converted values (oracle_test.go).
 
 // rowFilter is one stream's filter, parsed once in NewPool. Each value is typed per record by its
-// column in that record's schema, as FilterRecords does per batch today: a column's type can
-// change during a sync (Parquet widens an int column to string), and a kernel refuses a value of
-// another type.
+// column in that record's schema: a column's type can change during a sync (Parquet widens an int
+// column to string), and a kernel refuses a value of another type.
 type rowFilter struct {
 	conds []types.FilterCondition // Column holds the destination name
 	or    bool                    // OR between the conditions; AND otherwise
@@ -46,7 +45,7 @@ var compareFuncs = map[string]string{
 }
 
 // compileFilter runs once per stream in NewPool. nil = nothing to do here: no filter, a legacy
-// filter (pushed down to the source's SQL, as today), or a raw table (never filtered). A legacy
+// filter (pushed down to the source's SQL), or a raw table (never filtered). A legacy
 // filter that doesn't parse fails here, before any read.
 func compileFilter(s types.StreamInterface, raw bool) (*rowFilter, error) {
 	filter, legacy, err := s.GetFilter()
@@ -60,8 +59,8 @@ func compileFilter(s types.StreamInterface, raw bool) (*rowFilter, error) {
 	f := &rowFilter{or: strings.EqualFold(strings.TrimSpace(filter.LogicalOperator), "OR")}
 	for _, c := range filter.Conditions {
 		if _, ok := compareFuncs[c.Operator]; !ok {
-			// As today: the condition matches no row, and a pushed-down filter sends the operator
-			// to the source as written. New: a warning, so a typo is visible.
+			// The condition matches no row, and a pushed-down filter sends the operator to the
+			// source as written. The warning makes a typo visible.
 			logger.Warnf("stream[%s]: unknown filter operator [%s]: the condition matches no row",
 				s.ID(), c.Operator)
 		}
@@ -137,7 +136,7 @@ func (t *Thread) filterRecord(ctx context.Context, rec arrow.RecordBatch) (arrow
 func (f *rowFilter) keepMask(ctx context.Context, rec arrow.RecordBatch, keepDeletes bool,
 ) (arrow.Array, error) {
 	var deletes compute.Datum
-	// Kafka, as today: a delete passes whatever the filter says. A row's _op_type comes with its
+	// Kafka: a delete passes whatever the filter says. A row's _op_type comes with its
 	// OLake columns, so a record without the column has no deletes.
 	if keepDeletes && len(rec.Schema().FieldIndices(constants.OpType)) > 0 {
 		var err error
@@ -145,8 +144,8 @@ func (f *rowFilter) keepMask(ctx context.Context, rec arrow.RecordBatch, keepDel
 			types.FilterCondition{Column: constants.OpType, Operator: "=", Value: "d"}); err != nil {
 			return nil, err
 		}
-		// Today only the rows that aren't deletes are filtered, so a record of deletes alone
-		// never reads the filter's columns.
+		// Only the rows that aren't deletes are filtered, so a record of deletes alone never
+		// reads the filter's columns.
 		if allTrue(deletes) {
 			defer deletes.Release()
 			return deletes.(*compute.ArrayDatum).MakeArray(), nil
@@ -182,8 +181,8 @@ func (f *rowFilter) keepMask(ctx context.Context, rec arrow.RecordBatch, keepDel
 	return mask.(*compute.ArrayDatum).MakeArray(), nil // the array holds its own reference
 }
 
-// matchCondition compares one column of rec with one filter value, with today's rules
-// (typeutils.FilterRecords, evaluate and Compare):
+// matchCondition compares one column of rec with one filter value, with the same results as the
+// oracle's row filter (oracle_test.go), which orders values with typeutils.Compare:
 //   - null = null is true; x != null and null != v are true; every other comparison with a null
 //     is false. A compare kernel returns null for a null input, and null drops, so only
 //     "= null", "!= null" and "!=" need more than the kernel;
@@ -195,7 +194,7 @@ func (f *rowFilter) keepMask(ctx context.Context, rec arrow.RecordBatch, keepDel
 func matchCondition(ctx context.Context, rec arrow.RecordBatch, c types.FilterCondition,
 ) (compute.Datum, error) {
 	idx := rec.Schema().FieldIndices(c.Column)
-	if len(idx) == 0 { // an error today too; kept
+	if len(idx) == 0 {
 		return nil, fmt.Errorf("filter column [%s] missing from schema", c.Column)
 	}
 	colType := rec.Schema().Field(idx[0]).Type
@@ -214,7 +213,7 @@ func matchCondition(ctx context.Context, rec arrow.RecordBatch, c types.FilterCo
 	case !val.IsValid() && c.Operator == "!=":
 		return compute.CallFunction(ctx, "is_not_null", nil, col)
 	case !val.IsValid():
-		return allFalse(ctx, rec.NumRows()) // an ordering against null is false today
+		return allFalse(ctx, rec.NumRows()) // an ordering against null is false
 	case isNaNScalar(val):
 		return matchNaNValue(ctx, col, c.Operator, rec.NumRows())
 	case colType.ID() == arrow.BOOL && c.Operator != "=" && c.Operator != "!=":
@@ -237,7 +236,7 @@ func matchCondition(ctx context.Context, rec arrow.RecordBatch, c types.FilterCo
 	if c.Operator != "!=" {
 		return cmp, nil
 	}
-	// null != v is true today; the kernel says null.
+	// null != v is true; the kernel says null.
 	nulls, err := compute.CallFunction(ctx, "is_null", nil, col)
 	if err != nil {
 		cmp.Release()
@@ -251,8 +250,8 @@ func equalOrdering(op string) bool {
 	return op == "=" || op == "<=" || op == ">="
 }
 
-// matchNaNValue is the mask for a NaN filter value: every non-null row compares equal to it
-// today, and a null row only matches "!=".
+// matchNaNValue is the mask for a NaN filter value: every non-null row compares equal to it, and
+// a null row only matches "!=".
 func matchNaNValue(ctx context.Context, col compute.Datum, op string, n int64) (compute.Datum, error) {
 	switch {
 	case equalOrdering(op):
@@ -263,8 +262,8 @@ func matchNaNValue(ctx context.Context, col compute.Datum, op string, n int64) (
 	return allFalse(ctx, n)
 }
 
-// fixNaNRows gives the NaN rows of a float column today's answer, equal to any value: true for
-// =, <= and >=, false for !=; < and > are already false. It releases cmp.
+// fixNaNRows makes the NaN rows of a float column compare equal to any value: true for =, <= and
+// >=, false for !=; < and > are already false. It releases cmp.
 func fixNaNRows(ctx context.Context, cmp, col compute.Datum, hasNulls bool, op string,
 ) (compute.Datum, error) {
 	var join string
@@ -303,11 +302,11 @@ func nanRows(ctx context.Context, col compute.Datum, hasNulls bool) (compute.Dat
 // column's OLake type, then an Arrow scalar of type t, because a kernel refuses a timestamp of
 // another zone. A time becomes microseconds in t's zone; a decimal becomes a decimal128 at t's
 // precision and scale when it fits there, else (more digits than the column keeps) an exact
-// decimal256 that the kernel widens the column to, as Compare reads both exactly today; bytes of
-// another width than a fixed column's are binary, which the kernel compares byte by byte, as
-// today. A null value (typeutils.ErrNullValue) is a null scalar of type t.
+// decimal256 that the kernel widens the column to, so both compare exactly; bytes of another
+// width than a fixed column's are binary, which the kernel compares byte by byte. A null value
+// (typeutils.ErrNullValue) is a null scalar of type t.
 func filterScalar(t arrow.DataType, v any) (scalar.Scalar, error) {
-	parsed, err := typeutils.ParseFilterValue(olakeType(t), v)
+	parsed, err := typeutils.ParseFilterValue(destination.OlakeType(t), v)
 	switch {
 	case errors.Is(err, typeutils.ErrNullValue) || (err == nil && parsed == nil):
 		return scalar.MakeNullScalar(t), nil
@@ -399,7 +398,7 @@ func combine(ctx context.Context, fn string, a, b compute.Datum) (compute.Datum,
 }
 
 // boolsAsInt8 casts a boolean column and a boolean value to int8: false = 0, true = 1, so the
-// ordering kernels see today's false < true. The returned column is owned by the caller.
+// ordering kernels see false < true. The returned column is owned by the caller.
 func boolsAsInt8(ctx context.Context, col compute.Datum, val scalar.Scalar,
 ) (compute.Datum, scalar.Scalar, error) {
 	cast, err := compute.CastDatum(ctx, col, compute.SafeCastOptions(arrow.PrimitiveTypes.Int8))

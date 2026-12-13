@@ -289,9 +289,7 @@ func (b *outputComparisonCheckpoint) stopIfFailed(t *testing.T) {
 	}
 }
 
-// runSync seeds, syncs and tears down one side of a sync mode on its own config. pick routes each
-// sync to a driver version: the reference side always answers the baseline, the upgrade side
-// hands stateful syncs to the candidate.
+// runSync makes one case's source changes and syncs them on the side's current image.
 func runSync(
 	t *testing.T,
 	cfg *testutils.TestConfig,
@@ -299,7 +297,13 @@ func runSync(
 	syncCase syncCase,
 ) {
 	t.Helper()
+	prepareCase(t, cfg, group, syncCase)
+	syncOnly(t, cfg, group, syncCase)
+}
 
+// prepareCase makes the source changes a case syncs and clears what a parquet side compares.
+func prepareCase(t *testing.T, cfg *testutils.TestConfig, group compatibilityGroup, syncCase syncCase) {
+	t.Helper()
 	ctx := t.Context()
 
 	if syncCase.operation == "update" && !cfg.SkipSchemaEvolution {
@@ -315,7 +319,12 @@ func runSync(
 	if group.destination == "parquet" {
 		require.NoErrorf(t, testutils.DeleteParquetFiles(t, cfg.DestinationDB, cfg.GetTableName()), "failed to clear parquet files before %q", syncCase.operation)
 	}
+}
 
+// syncOnly runs a case's sync on the side's current image.
+func syncOnly(t *testing.T, cfg *testutils.TestConfig, group compatibilityGroup, syncCase syncCase) {
+	t.Helper()
+	ctx := t.Context()
 	t.Logf("running %s sync on image %s", testutils.Ternary(syncCase.useState, "stateful", "stateless").(string), cfg.GetDriverImage())
 
 	if err := testutils.RunSync(ctx, t, cfg, group.destinationFile, syncCase.useState); err != nil {

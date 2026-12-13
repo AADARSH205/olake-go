@@ -49,6 +49,24 @@ func ListParquetObjects(ctx context.Context, client *minio.Client, parquetDB, ta
 	return objects, nil
 }
 
+// ListPartitionedParquetFiles lists the committed .parquet files anywhere under a table's folder,
+// partition folders included, as paths relative to the table folder. ListParquetObjects sees only
+// the table folder itself. The 2PC staging folder is left out: its files are not committed.
+func ListPartitionedParquetFiles(ctx context.Context, client *minio.Client, parquetDB, tableName string) ([]string, error) {
+	prefix := parquetTablePath(parquetDB, tableName)
+	var files []string
+	for object := range client.ListObjects(ctx, ParquetTestBucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if object.Err != nil {
+			return nil, fmt.Errorf("error listing objects under %s: %s", prefix, object.Err)
+		}
+		file := strings.TrimPrefix(object.Key, prefix)
+		if strings.HasSuffix(file, ".parquet") && !strings.HasPrefix(file, parquetStagingPrefix) {
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
 // ParquetColumnKinds reads the footer of every parquet file directly in a table's folder and
 // returns, per file, each column's physical type: BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY(16), INT64
 // and so on. Spark reports every byte column as binary, so a fixed width can only be asserted

@@ -212,7 +212,7 @@ func TestThreadCanceledContextAbortsNotCommits(t *testing.T) {
 }
 
 func TestThreadCommitFailureAborts(t *testing.T) {
-	commitErr := destination.Conflict(errors.New("lost the race"))
+	commitErr := errors.New("lost the race")
 	cases := []struct {
 		name     string
 		abortErr error
@@ -233,9 +233,6 @@ func TestThreadCommitFailureAborts(t *testing.T) {
 			for _, want := range c.want {
 				assert.ErrorContains(t, err, want)
 			}
-			class, ok := destination.ClassOf(err)
-			require.True(t, ok)
-			assert.Equal(t, destination.ClassConflict, class)
 			w := e.table(s.ID()).writerList()[0]
 			assert.Equal(t, 1, w.commits)
 			assert.Equal(t, 1, w.aborts)
@@ -521,9 +518,9 @@ func TestThreadRetryAfterFailedUnit(t *testing.T) {
 		writers++
 		switch writers {
 		case 2:
-			w.failWriteAt, w.writeErr = 1, destination.Transient(errBoom)
+			w.failWriteAt, w.writeErr = 1, errBoom
 		case 3:
-			w.commitErr = destination.Conflict(errBoom)
+			w.commitErr = errBoom
 		}
 	}}
 	p := newTestPool(t, e, 2, s)
@@ -543,10 +540,7 @@ func TestThreadRetryAfterFailedUnit(t *testing.T) {
 		}
 		err = th.Close(context.Background(), &types.MetadataState{})
 		if attempt < 4 {
-			require.Error(t, err)
-			class, ok := destination.ClassOf(err)
-			require.True(t, ok)
-			assert.Contains(t, []destination.Class{destination.ClassTransient, destination.ClassConflict}, class)
+			require.ErrorIs(t, err, errBoom)
 			continue
 		}
 		require.NoError(t, err)

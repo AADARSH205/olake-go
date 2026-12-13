@@ -44,7 +44,7 @@ func tableSettings(s types.StreamInterface) (destination.TableSettings, error) {
 func tableRef(s types.StreamInterface) destination.TableRef {
 	return destination.TableRef{
 		Key:                  s.ID(),
-		DestinationDatabase:  destinationDatabaseOverride(s), // reformatted as today; "" when unset
+		DestinationDatabase:  destinationDatabaseOverride(s), // reformatted; "" when unset
 		SourceNamespace:      s.Namespace(),
 		DestinationTableName: s.GetDestinationTable(),
 	}
@@ -91,15 +91,15 @@ func discoveredColumns(schema *types.TypeSchema, resolve func(string) string) []
 	return slices.SortedFunc(maps.Values(byName), func(a, b column) int { return strings.Compare(a.name, b.name) })
 }
 
-// field is a discovered column as an Arrow field: nullable, but for _olake_id, the row's key, as
-// today's Arrow writer declares it.
+// field is a discovered column as an Arrow field, nullable: whether a table column is required is
+// the engine's (Iceberg Java creates the table, Parquet writes every column optional).
 func field(c column) arrow.Field {
-	return arrow.Field{Name: c.name, Type: arrowType(c.prop.DataType()), Nullable: c.name != constants.OlakeID}
+	return arrow.Field{Name: c.name, Type: destination.ArrowType(c.prop.DataType()), Nullable: true}
 }
 
-// arrowSchema maps the discovered columns to Arrow under their destination names (types.go),
+// arrowSchema maps the discovered columns to Arrow under their destination names (destination.ArrowType),
 // OLake columns included. No field IDs: the engine adds its own in OpenTable. A column the user
-// didn't select is left out, as today; OLake columns are always kept.
+// didn't select is left out; OLake columns are always kept.
 func arrowSchema(schema *types.TypeSchema, resolve func(string) string,
 	selected func(string) bool) *arrow.Schema {
 	var fields []arrow.Field
@@ -112,9 +112,9 @@ func arrowSchema(schema *types.TypeSchema, resolve func(string) string,
 }
 
 // rawSchema is the fixed layout of a table with normalization off: the OLake columns, the
-// partition source columns (discovered type, destination name) and data (string).
-// today: types.TypeSchema.ToIceberg(true, …, partitionFields...), so a partition column the user
-// didn't select, or that the schema lacks, is left out, as today. Built once; it never evolves.
+// partition source columns (discovered type, destination name) and data (string). A partition
+// column the user didn't select, or that the schema lacks, is left out. Built once; it never
+// evolves.
 func rawSchema(s types.StreamInterface, fields []destination.PartitionField) *arrow.Schema {
 	sources := make(map[string]bool, len(fields))
 	for _, f := range fields {
@@ -148,7 +148,7 @@ func sourceNames(schema *types.TypeSchema, resolve func(string) string) map[stri
 // Iceberg writes {column, transform}; Parquet writes {column, default, granularity} inside a path
 // template. Both name the column first, and that is all the pipeline needs. The trim is Iceberg's;
 // Parquet trims its blocks differently and parses the regex itself. Each engine validates Args in
-// Check (Iceberg: today's "no matches" error).
+// Check.
 func partitionFields(regex string, resolve func(string) string) ([]destination.PartitionField, error) {
 	var out []destination.PartitionField
 	for _, m := range blockRegex.FindAllStringSubmatch(regex, -1) {

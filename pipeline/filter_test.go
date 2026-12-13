@@ -51,8 +51,8 @@ func filterRows(t *testing.T) []types.RawRecord {
 	}
 }
 
-// todayFilter runs today's path on rows: convert as Parquet does, then typeutils.FilterRecords
-// with the batch's fields. It returns the kept rows' IDs.
+// todayFilter runs the oracle on rows: todayConvert, then todayFilterRecords with the batch's
+// fields. It returns the kept rows' IDs.
 func todayFilter(t *testing.T, s *types.ConfiguredStream, rows []types.RawRecord, keepDeletes bool,
 ) ([]string, error) {
 	t.Helper()
@@ -63,8 +63,7 @@ func todayFilter(t *testing.T, s *types.ConfiguredStream, rows []types.RawRecord
 	}
 	filter, legacy, err := s.GetFilter()
 	require.NoError(t, err)
-	kept, err := typeutils.FilterRecords(context.Background(), records, filter, legacy, fields,
-		s.ResolveColumnName, keepDeletes)
+	kept, err := todayFilterRecords(records, filter, legacy, fields, s.ResolveColumnName, keepDeletes)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +92,8 @@ func v2Filter(t *testing.T, s *types.ConfiguredStream, rows []types.RawRecord, k
 	return ids(committedRows(e.table(s.ID()))), p.GetStats().RecordsFiltered.Load(), nil
 }
 
-// assertFilterParity checks that v2 keeps exactly the rows today keeps, in order, and counts
-// the rest as filtered.
+// assertFilterParity checks that the pipeline keeps exactly the rows the oracle keeps, in order,
+// and counts the rest as filtered.
 func assertFilterParity(t *testing.T, logical string, keepDeletes bool, conds ...types.FilterCondition) {
 	t.Helper()
 	s := testStream("filtered", filterColumns, withFilter(logical, conds...))
@@ -156,7 +155,7 @@ func TestFilterParityAndOr(t *testing.T) {
 		{"default is and", "", []types.FilterCondition{{Column: "f", Operator: "<", Value: 2.0}, {Column: "g", Operator: ">", Value: 0.0}}},
 		{"or", "or", []types.FilterCondition{{Column: "i", Operator: ">", Value: 5.0}, {Column: "s", Operator: "=", Value: "apple"}}},
 		{"OR upper", "OR", []types.FilterCondition{{Column: "b", Operator: "=", Value: true}, {Column: "f", Operator: "=", Value: "NaN"}}},
-		// GetFilter reformats " OR " to "_or_", which is not OR: today it is AND, and so in v2.
+		// GetFilter reformats " OR " to "_or_", which is not OR, so the conditions are ANDed.
 		{"padded or is and", " OR ", []types.FilterCondition{{Column: "i", Operator: ">", Value: 5.0}, {Column: "s", Operator: "=", Value: "apple"}}},
 		{"or with nulls", "or", []types.FilterCondition{{Column: "i", Operator: "=", Value: nil}, {Column: "s", Operator: "!=", Value: nil}}},
 		{"and with nulls", "and", []types.FilterCondition{{Column: "i", Operator: "!=", Value: 5.0}, {Column: "d", Operator: "!=", Value: nil}}},
@@ -213,8 +212,8 @@ func TestFilterParityErrors(t *testing.T) {
 	}
 }
 
-// Today a batch of deletes alone, kept through the filter, never reads the filter's columns, so
-// a filter column the batch lacks is no error.
+// A batch of deletes alone, kept through the filter, never reads the filter's columns, so a
+// filter column the batch lacks is no error.
 func TestFilterOnlyDeletesSkipFilterColumns(t *testing.T) {
 	s := testStream("deletes", nil, withFilter("", types.FilterCondition{Column: "nope", Operator: "=", Value: 1.0}))
 	rows := []types.RawRecord{row(0, "d", map[string]any{"a": 1}), row(1, "d", map[string]any{"a": 2})}

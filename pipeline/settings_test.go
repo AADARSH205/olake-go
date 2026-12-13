@@ -53,7 +53,7 @@ func TestTableSettingsNormalized(t *testing.T) {
 	}, got.Partition)
 	assert.Equal(t, [][3]any{
 		{constants.CdcTimestamp, "timestamp[us, tz=UTC]", true},
-		{constants.OlakeID, "utf8", false}, // the row's key, as today's Arrow writer declares it
+		{constants.OlakeID, "utf8", true},
 		{constants.OlakeTimestamp, "timestamp[us, tz=UTC]", true},
 		{constants.OpType, "utf8", true},
 		{"age", "int32", true},
@@ -108,7 +108,7 @@ func TestTableSettingsSelectedColumns(t *testing.T) {
 	assert.Equal(t, []string{constants.CdcTimestamp, constants.OlakeID, constants.OlakeTimestamp, constants.OpType, "a"},
 		names, "unselected columns are left out; OLake columns are always kept")
 
-	// Raw: a partition column the user didn't select is left out too, as today.
+	// Raw: a partition column the user didn't select is left out too.
 	raw := testStream("selraw", map[string]types.DataType{"a": types.Int64, "c": types.Bool},
 		withRaw(), withPartition("/{c, identity}/{a, identity}"))
 	raw.StreamMetadata.SelectedColumns = &types.SelectedColumns{Columns: []string{"a"}}
@@ -116,7 +116,7 @@ func TestTableSettingsSelectedColumns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, [][3]any{
 		{constants.CdcTimestamp, "timestamp[us, tz=UTC]", true},
-		{constants.OlakeID, "utf8", false},
+		{constants.OlakeID, "utf8", true},
 		{constants.OlakeTimestamp, "timestamp[us, tz=UTC]", true},
 		{constants.OpType, "utf8", true},
 		{"a", "int64", true},
@@ -136,7 +136,7 @@ func TestTableSettingsRaw(t *testing.T) {
 	assert.True(t, got.Raw)
 	assert.Equal(t, [][3]any{
 		{constants.CdcTimestamp, "timestamp[us, tz=UTC]", true},
-		{constants.OlakeID, "utf8", false},
+		{constants.OlakeID, "utf8", true},
 		{constants.OlakeTimestamp, "timestamp[us, tz=UTC]", true},
 		{constants.OpType, "utf8", true},
 		{"day", "timestamp[us, tz=UTC]", true},
@@ -210,7 +210,7 @@ func TestArrowTypeMatchesToday(t *testing.T) {
 	for _, typ := range all {
 		t.Run(string(typ), func(t *testing.T) {
 			want := todayArrowType(typ.ToIceberg())
-			assert.Truef(t, arrow.TypeEqual(want, arrowType(typ)), "today %s, v2 %s", want, arrowType(typ))
+			assert.Truef(t, arrow.TypeEqual(want, destination.ArrowType(typ)), "today %s, v2 %s", want, destination.ArrowType(typ))
 		})
 	}
 }
@@ -220,32 +220,36 @@ func TestOlakeTypeRoundTrip(t *testing.T) {
 		types.Bool, types.Int32, types.Int64, types.Float32, types.Float64, types.String, types.Binary,
 		types.TimestampMicro, types.DecimalOf(10, 2), types.FixedBinaryOf(16),
 	} {
-		assert.Equal(t, typ, olakeType(arrowType(typ)), "%s", typ)
+		assert.Equal(t, typ, destination.OlakeType(destination.ArrowType(typ)), "%s", typ)
 	}
 	for _, typ := range []types.DataType{types.Timestamp, types.TimestampMilli, types.TimestampNano} {
-		assert.Equal(t, types.TimestampMicro, olakeType(arrowType(typ)), "%s reads back as µs", typ)
+		assert.Equal(t, types.TimestampMicro, destination.OlakeType(destination.ArrowType(typ)), "%s reads back as µs", typ)
 	}
 	for _, typ := range []types.DataType{types.Object, types.Array, types.Null, types.Unknown} {
-		assert.Equal(t, types.String, olakeType(arrowType(typ)), "%s travels as string", typ)
+		assert.Equal(t, types.String, destination.OlakeType(destination.ArrowType(typ)), "%s travels as string", typ)
 	}
-	assert.Equal(t, types.Unknown, olakeType(arrow.BinaryTypes.LargeString))
-	assert.Equal(t, types.Unknown, olakeType(arrow.FixedWidthTypes.Date32))
+	assert.Equal(t, types.Unknown, destination.OlakeType(arrow.BinaryTypes.LargeString))
+	assert.Equal(t, types.Unknown, destination.OlakeType(arrow.FixedWidthTypes.Date32))
 }
 
 func TestColumnsFits(t *testing.T) {
 	schema := arrow.NewSchema([]arrow.Field{
-		{Name: "i", Type: arrowType(types.Int32)},
-		{Name: "l", Type: arrowType(types.Int64)},
-		{Name: "f", Type: arrowType(types.Float32)},
-		{Name: "d", Type: arrowType(types.Float64)},
-		{Name: "s", Type: arrowType(types.String)},
-		{Name: "b", Type: arrowType(types.Bool)},
-		{Name: "ts", Type: arrowType(types.TimestampMicro)},
-		{Name: "dec", Type: arrowType(types.DecimalOf(10, 2))},
-		{Name: "fix", Type: arrowType(types.FixedBinaryOf(4))},
-		{Name: "bin", Type: arrowType(types.Binary)},
+		{Name: "i", Type: destination.ArrowType(types.Int32)},
+		{Name: "l", Type: destination.ArrowType(types.Int64)},
+		{Name: "f", Type: destination.ArrowType(types.Float32)},
+		{Name: "d", Type: destination.ArrowType(types.Float64)},
+		{Name: "s", Type: destination.ArrowType(types.String)},
+		{Name: "b", Type: destination.ArrowType(types.Bool)},
+		{Name: "ts", Type: destination.ArrowType(types.TimestampMicro)},
+		{Name: "dec", Type: destination.ArrowType(types.DecimalOf(10, 2))},
+		{Name: "fix", Type: destination.ArrowType(types.FixedBinaryOf(4))},
+		{Name: "bin", Type: destination.ArrowType(types.Binary)},
 		{Name: "odd", Type: arrow.BinaryTypes.LargeString}, // a column created outside OLake
-		{Name: "i", Type: arrowType(types.String)},         // a duplicate name keeps the first
+		// timestamp columns created outside OLake: timestamp_ns, timestamptz_ns, timestamp
+		{Name: "ts_ns", Type: &arrow.TimestampType{Unit: arrow.Nanosecond}},
+		{Name: "tstz_ns", Type: &arrow.TimestampType{Unit: arrow.Nanosecond, TimeZone: "UTC"}},
+		{Name: "ts_local", Type: &arrow.TimestampType{Unit: arrow.Microsecond}},
+		{Name: "i", Type: destination.ArrowType(types.String)}, // a duplicate name keeps the first
 	}, nil)
 	c := newColumns(schema)
 	cases := []struct {
@@ -274,8 +278,15 @@ func TestColumnsFits(t *testing.T) {
 		{"fix", types.Binary, true},
 		{"fix", types.FixedBinaryOf(4), true},
 		{"bin", types.Binary, true},
-		{"bin", types.String, true}, // a string's bytes, as today's ReformatBytes
+		{"bin", types.String, true}, // a string's bytes (typeutils.ReformatBytes)
 		{"odd", types.String, false},
+		{"ts_ns", types.TimestampNano, true}, // every precision fits every timestamp column
+		{"ts_ns", types.Timestamp, true},
+		{"tstz_ns", types.TimestampNano, true},
+		{"tstz_ns", types.TimestampMilli, true},
+		{"ts_local", types.TimestampNano, true},
+		{"ts_ns", types.String, false},
+		{"ts_ns", types.Int64, false},
 	}
 	for _, tc := range cases {
 		idx, ok := c.index[tc.col]

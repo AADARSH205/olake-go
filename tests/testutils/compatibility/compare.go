@@ -22,11 +22,14 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// compareSyncMode asserts the upgrade run's destination for one scenario is indistinguishable from the reference run's.
-func compareSyncMode(t *testing.T, diag *diagnostics, policies *assertionPolicies, reference, upgraded *testutils.TestConfig, group compatibilityGroup, v compatibilitySyncMode, baselineRelease string) {
-	if reference.DriverVersion == upgraded.DriverVersion {
-		// Both sides ran this case on the same image so skipping comparison
-		t.Logf("both sides ran %s on %s; nothing to compare until the upgrade side switches to the candidate",
+// compareSyncMode asserts the second side's destination for one scenario is indistinguishable from
+// the reference run's. diverged reports whether the second side has run any case so far on another
+// image than the reference's: until it has, both destinations are the same build's output and there
+// is nothing to compare. Once it has, every case is compared, those it runs back on the baseline
+// included, since the baseline then continues what the other build wrote.
+func compareSyncMode(t *testing.T, diag *diagnostics, policies *assertionPolicies, reference, upgraded *testutils.TestConfig, group compatibilityGroup, v compatibilitySyncMode, baselineRelease string, diverged bool) {
+	if !diverged {
+		t.Logf("both sides ran %s on %s so far; nothing to compare until the second side switches builds",
 			v.name, reference.DriverVersion)
 		return
 	}
