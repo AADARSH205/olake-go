@@ -1,8 +1,6 @@
 package typeutils
 
 import (
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -37,23 +35,7 @@ func NewFlattener(resolve func(string) string) Flattener {
 func (f *FlattenerImpl) Flatten(data types.Record) (types.Record, error) {
 	destination := make(types.Record, len(data))
 
-	// FAULT-INJECTION: remove one column. Drop the first non-OLake column in sorted order.
-	keys := make([]string, 0, len(data))
-	for key := range data {
-		if !strings.HasPrefix(key, "_") {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	dropped := ""
-	if len(keys) > 0 {
-		dropped = keys[0]
-	}
-
 	for key, value := range data {
-		if key == dropped {
-			continue
-		}
 		if err := f.flatten(key, value, destination); err != nil {
 			return nil, err
 		}
