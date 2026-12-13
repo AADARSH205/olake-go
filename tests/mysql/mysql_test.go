@@ -84,7 +84,11 @@ func mysqlSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integrat
 
 func TestMySQLSync(t *testing.T) {
 	t.Parallel()
-	mysqlSyncConfig(t).TestSync(t)
+	cfg := mysqlSyncConfig(t)
+	cfg.TestSync(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+	})
 }
 
 // TestMySQLBinarySync keys, partitions and filters on binary columns. The filter cases use the binary cursor so
@@ -160,7 +164,10 @@ func TestMySQLBinarySync(t *testing.T) {
 			cfg.Tables[mysqlDefaultTableKey].ExpectedUpdatedData = ExpectedUpdatedData()
 			cfg.Tables[mysqlDefaultTableKey].UpdatedDestinationDataTypeSchema = EvolvedMySQLToDestinationSchema
 			tc.configure(cfg)
-			cfg.TestCommonSync(t)
+			cfg.TestCommonSync(t, []integration.SyncRun{
+				{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+				{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+			})
 			if !testutils.KeepTestData() {
 				cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
 			}
@@ -239,7 +246,10 @@ func TestMySQLDecimalSync(t *testing.T) {
 			cfg.Tables[mysqlDefaultTableKey].ExpectedUpdatedData = ExpectedUpdatedData()
 			cfg.Tables[mysqlDefaultTableKey].UpdatedDestinationDataTypeSchema = EvolvedMySQLToDestinationSchema
 			tc.configure(cfg)
-			cfg.TestCommonSync(t)
+			cfg.TestCommonSync(t, []integration.SyncRun{
+				{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+				{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+			})
 			if !testutils.KeepTestData() {
 				cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
 			}
@@ -252,7 +262,10 @@ func TestMySQL2PC(t *testing.T) {
 	cfg := mysqlBaseConfig(t)
 	cfg.Tables[mysqlDefaultTableKey].ExpectedData = ExpectedMySQLData
 	cfg.Tables[mysqlDefaultTableKey].DestinationDataTypeSchema = MySQLToDestinationSchema
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.TwoPCCDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.TwoPCIncrementalSteps(), KeepIcebergTables: true},
+	})
 }
 
 // TestMySQL2PCMultiTable runs one CDC sync over several tables, so every run ends in several

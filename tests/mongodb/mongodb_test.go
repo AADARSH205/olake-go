@@ -86,7 +86,11 @@ func mongodbSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integr
 
 func TestMongodbSync(t *testing.T) {
 	t.Parallel()
-	mongodbSyncConfig(t).TestSync(t)
+	cfg := mongodbSyncConfig(t)
+	cfg.TestSync(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+	})
 }
 
 func TestMongodb2PC(t *testing.T) {
@@ -94,7 +98,10 @@ func TestMongodb2PC(t *testing.T) {
 	cfg := mongodbBaseConfig(t)
 	cfg.Tables[mongodbDefaultTableKey].ExpectedData = ExpectedMongoData
 	cfg.Tables[mongodbDefaultTableKey].DestinationDataTypeSchema = MongoToDestinationSchema
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.TwoPCCDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.TwoPCIncrementalSteps(), KeepIcebergTables: true},
+	})
 }
 
 func TestMongodbPerformance(t *testing.T) {

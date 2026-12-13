@@ -9,7 +9,11 @@
             "normalization": "${normalization}",
             "update_type": "${update_type}",
             "append_mode": "${append_mode}",
-            "dedup_keys": "${dedup_keys}"
+            "dedup_keys": "${dedup_keys}",
+            "selected_columns": {
+                "columns": "${selected_columns}",
+                "sync_new_columns": true
+            }
         },
         {
             "partition_regex": "",

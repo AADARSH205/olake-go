@@ -52,15 +52,8 @@ func (th *TestHandler) testAzureBlob(ctx context.Context, t *testing.T) error {
 	th.ExecuteQuery(ctx, t, th.TestConfig, "clean")
 	th.ExecuteQuery(ctx, t, th.TestConfig, seed)
 
-	th.resetCatalog(t)
 	// This sync runs with no partition regex and no filter.
-	if err := th.selectTablesWith(th.tables(), true); err != nil {
-		return fmt.Errorf("failed to clear partition regex and filter config in streams.json: %s", err)
-	}
-	syncMode := testutils.Ternary(th.Driver == string(constants.Kafka), "strict_cdc", "full_refresh").(string)
-	if err := th.updateStreamsConfig(syncMode); err != nil {
-		return fmt.Errorf("failed to set sync mode %s: %s", syncMode, err)
-	}
+	th.ResetCatalog(t, testutils.Ternary(th.Driver == string(constants.Kafka), "strict_cdc", "full_refresh").(string), true)
 
 	if err := deleteAzureParquetTables(ctx, client, th.DestinationDB, th.TableNames()); err != nil {
 		return err

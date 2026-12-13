@@ -118,11 +118,7 @@ func (th *TestHandler) runIcebergSync(ctx context.Context, t *testing.T, step st
 // prepareTableIndexSync resets source data and configures the catalog for CDC on every table.
 func (th *TestHandler) prepareTableIndexSync(ctx context.Context, t *testing.T) error {
 	t.Helper()
-	th.resetTable(ctx, t)
-
-	if err := th.updateStreamsConfig("cdc"); err != nil {
-		return fmt.Errorf("failed setting stream mode: %w", err)
-	}
+	th.resetTable(ctx, t, "cdc")
 	return nil
 }
 
@@ -370,13 +366,10 @@ func (th *TestHandler) TestIcebergPosIncremental(t *testing.T) {
 // testIcebergPosIncrementalInsert full-loads the seed rows in pos mode, then syncs one inserted row incrementally.
 // Incremental reads emit "u" for every row, so the inserted row must land as "u", not be relabelled "c".
 func (th *TestHandler) testIcebergPosIncrementalInsert(ctx context.Context, t *testing.T) error {
-	th.resetTable(ctx, t)
+	th.resetTable(ctx, t, "incremental")
 
 	defer testutils.DropIcebergTables(t, th.TableNames(), th.DestinationDB)
 
-	if err := th.updateStreamsConfig("incremental"); err != nil {
-		return fmt.Errorf("failed setting stream mode: %w", err)
-	}
 	if err := th.setUpdateTypes("pos"); err != nil {
 		return err
 	}

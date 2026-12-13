@@ -412,17 +412,18 @@ func (c *TestConfig) RenderConfig(template, outputFile string) error {
 // CatalogTable is one table a catalog template is rendered for: its key and the values its
 // placeholders take. A value left empty renders the default the template gives its placeholder.
 type CatalogTable struct {
-	Key            string   // ${table}, ${TABLE}
-	Namespace      string   // ${namespace}
-	PartitionRegex string   // ${partition_regex}
-	SyncMode       string   // ${sync_mode}
-	CursorField    string   // ${cursor_field}
-	FilterConfig   string   // ${filter_config}: the filter as a JSON object, in text
-	Normalization  *bool    // ${normalization}; nil renders the template's default
-	UpdateType     string   // ${update_type}
-	AppendMode     *bool    // ${append_mode}; nil renders the template's default
-	DedupKeys      []string // ${dedup_keys}
-	PrimaryKey     []string // ${primary_key}
+	Key             string   // ${table}, ${TABLE}
+	Namespace       string   // ${namespace}
+	PartitionRegex  string   // ${partition_regex}
+	SyncMode        string   // ${sync_mode}
+	CursorField     string   // ${cursor_field}
+	FilterConfig    string   // ${filter_config}: the filter as a JSON object, in text
+	Normalization   *bool    // ${normalization}; nil renders the template's default
+	UpdateType      string   // ${update_type}
+	AppendMode      *bool    // ${append_mode}; nil renders the template's default
+	DedupKeys       []string // ${dedup_keys}
+	PrimaryKey      []string // ${primary_key}
+	ExcludedColumns []string // left out of the table's selected_columns (see selectableColumns)
 }
 
 // boolText spells an optional bool the way a placeholder renders it; nil is unset.
@@ -460,18 +461,21 @@ var placeholder = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}
 //     A test that sets one gets its value; otherwise ${name:-default} renders the default written in
 //     the template, and ${name} renders empty. They sit inside JSON strings, so a value is escaped
 //     for one.
+//   - ${selected_columns} renders empty: RenderCatalog fills the table's selected columns in after
+//     the render (see selectableColumns).
 func (c *TestConfig) expandPlaceholders(raw []byte, table CatalogTable) ([]byte, error) {
 	settings := map[string]string{
-		"namespace":       table.Namespace,
-		"partition_regex": table.PartitionRegex,
-		"sync_mode":       table.SyncMode,
-		"cursor_field":    table.CursorField,
-		"filter_config":   table.FilterConfig,
-		"normalization":   boolText(table.Normalization),
-		"update_type":     table.UpdateType,
-		"append_mode":     boolText(table.AppendMode),
-		"dedup_keys":      strings.Join(table.DedupKeys, ","),
-		"primary_key":     strings.Join(table.PrimaryKey, ","),
+		"namespace":        table.Namespace,
+		"partition_regex":  table.PartitionRegex,
+		"sync_mode":        table.SyncMode,
+		"cursor_field":     table.CursorField,
+		"filter_config":    table.FilterConfig,
+		"normalization":    boolText(table.Normalization),
+		"update_type":      table.UpdateType,
+		"append_mode":      boolText(table.AppendMode),
+		"dedup_keys":       strings.Join(table.DedupKeys, ","),
+		"primary_key":      strings.Join(table.PrimaryKey, ","),
+		"selected_columns": "", // filled after the render (see RenderCatalog)
 	}
 	var unknown []string
 	expanded := placeholder.ReplaceAllFunc(raw, func(match []byte) []byte {

@@ -82,7 +82,10 @@ func db2SyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integratio
 
 func TestDB2Sync(t *testing.T) {
 	t.Parallel()
-	db2SyncConfig(t).TestSync(t)
+	cfg := db2SyncConfig(t)
+	cfg.TestSync(t, []integration.SyncRun{
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+	})
 }
 
 // TestDB2DecimalSync partitions and filters on a DECIMAL(18,4) column. The filter cases use the decimal
@@ -152,7 +155,9 @@ func TestDB2DecimalSync(t *testing.T) {
 			t.Parallel()
 			cfg := db2SyncConfig(t)
 			tc.configure(cfg)
-			cfg.TestCommonSync(t)
+			cfg.TestCommonSync(t, []integration.SyncRun{
+				{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+			})
 			if !testutils.KeepTestData() {
 				cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
 			}
@@ -165,7 +170,9 @@ func TestDB22PC(t *testing.T) {
 	cfg := db2BaseConfig(t)
 	cfg.Tables[db2DefaultTableKey].ExpectedData = ExpectedDB2Data
 	cfg.Tables[db2DefaultTableKey].DestinationDataTypeSchema = DB2ToDestinationSchema
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.TwoPCIncrementalSteps(), KeepIcebergTables: true},
+	})
 }
 
 // TestDB2Compatibility pins the backward-compatibility contract: the same scenarios run on a released
