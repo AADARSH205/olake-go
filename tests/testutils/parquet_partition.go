@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,8 @@ const (
 	// row keeps in _olake_timestamp.
 	parquetNowColumn      = "now()"
 	parquetOlakeTimestamp = "_olake_timestamp"
+	// parquetDataColumn is the column a stream synced with normalization off keeps each source row in, as JSON.
+	parquetDataColumn = "data"
 )
 
 // parquetPartitionGroupPattern finds the groups of a Parquet partition regex. It is the writer's own pattern
@@ -135,9 +138,13 @@ type parquetPartitionCell struct {
 
 // parquetPartitionColumn reads one partition column out of a row.
 type parquetPartitionColumn struct {
-	index   int // the leaf column index; -1 when the file has no such column, which reads as null
-	instant func(parquet.Value) (time.Time, bool)
-	unit    time.Duration // the precision of instant
+	index int // the leaf column index; -1 when the file has no such column, which reads as null
+	// dataField is set for a file synced with normalization off, which has no source columns: index is then the leaf
+	// index of "data", and the value is this field of the row's JSON (the writer partitions on the source row, so the
+	// name as written, then the reformatted name).
+	dataField string
+	instant   func(parquet.Value) (time.Time, bool)
+	unit      time.Duration // the precision of instant
 
 	// name is the folder the writer gives the value when it partitions on it as it is (fmt "%v", base64 for bytes,
 	// a decimal at the column's scale). It is nil for a timestamp and a date, whose folder name is parsed back to a
@@ -244,6 +251,9 @@ func parquetPartitionColumnOf(schema *parquet.Schema, group *parquetPartitionGro
 		leaf, found = schema.Lookup(name)
 	}
 	if !found {
+		if data, hasData := schema.Lookup(parquetDataColumn); hasData {
+			return parquetPartitionColumn{index: data.ColumnIndex, dataField: name}
+		}
 		return parquetPartitionColumn{index: -1}
 	}
 	column := parquetPartitionColumn{index: leaf.ColumnIndex}
@@ -311,6 +321,15 @@ func readParquetPartitionCells(file *parquet.File, groups []*parquetPartitionGro
 						if value.Column() != column.index || value.IsNull() {
 							continue
 						}
+						if column.dataField != "" {
+							cell, err := parquetDataCell(value.ByteArray(), column.dataField)
+							if err != nil {
+								_ = rows.Close()
+								return nil, err
+							}
+							rowCells[i] = cell
+							continue
+						}
 						cell := parquetPartitionCell{text: value.String()}
 						if column.instant != nil {
 							cell.instant, cell.timed = column.instant(value)
@@ -341,6 +360,41 @@ func readParquetPartitionCells(file *parquet.File, groups []*parquetPartitionGro
 		}
 	}
 	return cells, nil
+}
+
+// parquetDataCell is the cell of a partition column that is a field of a row's "data" JSON (normalization off). The
+// writer names the folder from the source value, which the JSON keeps only in JSON's types, so the cell says no more
+// than the JSON can prove:
+//   - a missing or null field is null: the row is in the group's default folder;
+//   - a whole number is named by its digits and a boolean by true or false, as the writer prints them;
+//   - any other value has its JSON text to tell two values apart, and no folder name: the row may be in any folder,
+//     but a folder still holds one value.
+//
+// Under a granularity nothing is named: the JSON does not tell an int64 (seconds after the epoch) from an int32
+// (named as it is), nor a time from a text.
+func parquetDataCell(data []byte, field string) (parquetPartitionCell, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var row map[string]json.RawMessage
+	if err := decoder.Decode(&row); err != nil {
+		return parquetPartitionCell{}, fmt.Errorf("the %q column is not a JSON object: %s", parquetDataColumn, err)
+	}
+	for _, name := range []string{field, Reformat(field)} {
+		raw, ok := row[name]
+		if !ok {
+			continue
+		}
+		text := strings.TrimSpace(string(raw))
+		if text == "null" {
+			break
+		}
+		cell := parquetPartitionCell{text: text}
+		if _, err := strconv.ParseInt(text, 10, 64); err == nil || text == "true" || text == "false" {
+			cell.name, cell.named = text, true
+		}
+		return cell, nil
+	}
+	return parquetPartitionCell{null: true}, nil
 }
 
 // checkParquetPartitions is the pure half of VerifyParquetPartitions. objects are a table's data files by their

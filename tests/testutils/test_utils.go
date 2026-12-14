@@ -626,6 +626,17 @@ type StreamSettings struct {
 	// driver's default. The catalog render writes it, and ExecuteQuery reads it from
 	// cfg.Tables[tableKey], for a driver that creates its source table with it (MySQL).
 	PrimaryKey string
+	// Normalization is the stream's normalization setting; nil is on, which is what every suite ran with before the
+	// field. Off, the writer keeps each row as JSON in one "data" column beside the olake columns (Iceberg keeps its
+	// partition columns as columns too), and the stream's filter_config is not applied. Read it through
+	// NormalizationEnabled.
+	Normalization *bool
+}
+
+// NormalizationEnabled reports whether the stream is synced with normalization on: true unless Normalization is set
+// to false.
+func (s StreamSettings) NormalizationEnabled() bool {
+	return s.Normalization == nil || *s.Normalization
 }
 
 // StreamSelection is one table's entry for UpdateSelectedStreams: the stream to keep selected, the partition regex
@@ -638,8 +649,8 @@ type StreamSelection struct {
 }
 
 // UpdateSelectedStreams rewrites selected_streams so only the given streams stay selected, with
-// normalization enabled and each stream's own partition regex, filter config and excluded columns
-// applied. It must be one edit for all streams: it replaces the namespace's selection, so a second
+// each stream's own normalization (on unless the stream turns it off), partition regex, filter config and
+// excluded columns applied. It must be one edit for all streams: it replaces the namespace's selection, so a second
 // call for another stream would drop the first. A stream missing from selected_streams is an error.
 func UpdateSelectedStreams(config *TestConfig, namespace string, selections []StreamSelection) error {
 	if len(selections) == 0 {
@@ -675,7 +686,7 @@ func UpdateSelectedStreams(config *TestConfig, namespace string, selections []St
 				}
 			}
 			delete(notFound, streamName)
-			stream["normalization"] = true
+			stream["normalization"] = selection.NormalizationEnabled()
 			stream["partition_regex"] = selection.PartitionRegex
 			stream["filter_config"] = filter
 			excluded := make(map[string]bool, len(selection.ExcludedColumns))

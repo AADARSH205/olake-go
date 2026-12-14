@@ -593,3 +593,123 @@ func TestParquetDecimalName(t *testing.T) {
 		t.Error("a double is no decimal type, want nil")
 	}
 }
+
+// rawFixtureRow is a row of a file synced with normalization off: the olake columns and the source row as JSON in
+// "data". The file has no source column.
+type rawFixtureRow struct {
+	OlakeID string     `parquet:"_olake_id"`
+	Synced  *time.Time `parquet:"_olake_timestamp,optional,timestamp(microsecond)"`
+	Data    string     `parquet:"data,json"`
+}
+
+func rawFixtureFile(t *testing.T, key string, data ...string) parquetObject {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := parquet.NewGenericWriter[rawFixtureRow](&buffer)
+	for i, row := range data {
+		if _, err := writer.Write([]rawFixtureRow{{OlakeID: string(rune('a' + i)), Data: row}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return parquetObject{key: key, data: buffer.Bytes()}
+}
+
+// With normalization off the partition column is a field of the "data" JSON: the folder checks read it from there.
+func TestCheckParquetPartitionsReadsTheDataColumn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		regex   string
+		objects []parquetObject
+		failure string // a text the one failure must hold; "" expects none
+		unnamed int
+	}{
+		{
+			name:    "a whole number names its folder",
+			regex:   "/{id,null_id,}",
+			objects: []parquetObject{rawFixtureFile(t, "1/a.parquet", `{"id":1}`), rawFixtureFile(t, "2/a.parquet", `{"id":2}`)},
+		},
+		{
+			name:    "a whole number in another value's folder",
+			regex:   "/{id,null_id,}",
+			objects: []parquetObject{rawFixtureFile(t, "2/a.parquet", `{"id":1}`)},
+			failure: "a row in a folder its partition columns do not give",
+		},
+		{
+			name:    "a null and a missing field are in the default folder",
+			regex:   "/{id,null_id,}",
+			objects: []parquetObject{rawFixtureFile(t, "null_id/a.parquet", `{"id":null}`, `{"other":1}`)},
+		},
+		{
+			name:    "a null field outside the default folder",
+			regex:   "/{id,null_id,}",
+			objects: []parquetObject{rawFixtureFile(t, "1/a.parquet", `{"id":null}`)},
+			failure: "a row in a folder its partition columns do not give",
+		},
+		{
+			name:    "a value outside the default folder is not read as null",
+			regex:   "/{id,null_id,}",
+			objects: []parquetObject{rawFixtureFile(t, "null_id/a.parquet", `{"id":1}`)},
+			failure: "a row in a folder its partition columns do not give",
+		},
+		{
+			// the writer's folder name of a text is not worked out, so any folder passes, but one folder holds one value
+			name:    "a text may be in any folder",
+			regex:   "/{name,null_name,}",
+			objects: []parquetObject{rawFixtureFile(t, "x/a.parquet", `{"name":"x"}`), rawFixtureFile(t, "y/a.parquet", `{"name":"y"}`)},
+		},
+		{
+			name:    "two texts in one folder",
+			regex:   "/{name,null_name,}",
+			objects: []parquetObject{rawFixtureFile(t, "x/a.parquet", `{"name":"x"}`, `{"name":"y"}`)},
+			failure: "a folder holding two values of a column partitioned on as it is",
+		},
+		{
+			// the source name is looked up as written first, then reformatted
+			name:    "a source name that is not the destination name",
+			regex:   "/{userId,null_userid,}",
+			objects: []parquetObject{rawFixtureFile(t, "7/a.parquet", `{"userId":7}`)},
+		},
+		{
+			// the JSON does not tell an int64 from an int32, nor a time from a text
+			name:    "a granularity is not compared",
+			regex:   "/{ts,null_ts,YYYY}",
+			objects: []parquetObject{rawFixtureFile(t, "2024/a.parquet", `{"ts":"2024-02-29T23:59:59Z"}`)},
+			unnamed: 1,
+		},
+		{
+			name:    "a null field under a granularity is still in the default folder",
+			regex:   "/{ts,null_ts,YYYY}",
+			objects: []parquetObject{rawFixtureFile(t, "2024/a.parquet", `{"ts":null}`)},
+			failure: "a row in a folder its partition columns do not give",
+		},
+		{
+			name:    "no regex, files in the table folder",
+			objects: []parquetObject{rawFixtureFile(t, "a.parquet", `{"id":1}`)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failures, unnamed, err := checkParquetPartitions(tc.objects, tc.regex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(unnamed) != tc.unnamed {
+				t.Errorf("unnamed groups = %v, want %d", unnamed, tc.unnamed)
+			}
+			switch {
+			case tc.failure == "" && len(failures) > 0:
+				t.Fatalf("unexpected failures: %v", failures)
+			case tc.failure != "" && (len(failures) != 1 || !strings.Contains(failures[0], tc.failure)):
+				t.Fatalf("failures = %v, want one holding %q", failures, tc.failure)
+			}
+		})
+	}
+}
+
+func TestParquetDataCellFailsOnTextThatIsNoObject(t *testing.T) {
+	if _, err := parquetDataCell([]byte("not json"), "id"); err == nil {
+		t.Fatal("a data column that is not a JSON object must be an error")
+	}
+}

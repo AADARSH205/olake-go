@@ -31,9 +31,15 @@ func requireExpectations(t *testing.T, datatypeSchema, defaultCDCColumnsSchema m
 }
 
 // TODO: Refactor parsing logic into a reusable utility functions
-// verifyIcebergSync verifies that data was correctly synchronized to Iceberg
-func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema, typeMapping map[string]string, defaultCDCColumnsSchema map[string]string, rows RowExpectation, opSymbol, partitionRegex, driver string, isCDC bool, excludedColumns []string) {
+// verifyIcebergSync verifies that data was correctly synchronized to Iceberg.
+//
+// settings are the stream's settings the table was synced with: its Iceberg partition regex, its excluded columns and
+// its normalization. With normalization off, the table holds the olake columns, its partition columns and
+// each source row as JSON in "data": the rows are matched by the key read from that JSON, the values of the columns
+// the table does keep are compared, no other source column may be a column, and the partition checks stay the same.
+func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema, typeMapping map[string]string, defaultCDCColumnsSchema map[string]string, rows RowExpectation, opSymbol, driver string, isCDC bool, settings testutils.StreamSettings) {
 	t.Helper()
+	partitionRegex, excludedColumns, normalized := settings.IcebergPartitionRegex, settings.ExcludedColumns, settings.NormalizationEnabled()
 	requireExpectations(t, datatypeSchema, defaultCDCColumnsSchema, rows.Expected, opSymbol, driver, isCDC)
 	ctx := t.Context()
 	spark, err := testutils.SparkSession(ctx, t)
@@ -126,10 +132,19 @@ func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema
 		}
 	}
 	// every row the sync wrote for this op type is expected, once, and every expected row is there
-	expectedRows := rows.match(t, destRows, "Iceberg")
+	var expectedRows []map[string]any
+	if normalized {
+		expectedRows = rows.match(t, destRows, "Iceberg")
+	} else {
+		expectedRows = rows.matchNonNormalizedRows(t, destRows, "Iceberg")
+	}
 	for rowIdx, icebergMap := range destRows {
 		for key, expected := range expectedRows[rowIdx] {
 			icebergValue, ok := icebergMap[key]
+			if !normalized && !ok {
+				// not a column: the value is in the row's "data" JSON, in JSON's types, not the destination's
+				continue
+			}
 			require.Truef(t, ok, "Row %d: missing column %q in Iceberg result", rowIdx, key)
 			if isNaN(expected) && isNaN(icebergValue) {
 				continue
@@ -171,7 +186,21 @@ func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema
 	}
 
 	require.NotEmpty(t, typeMapping, "the %s suite declares no type mapping; set Test.TypeMapping", driver)
+	// with normalization off only the partition columns are columns; the loop below checks the type of those alone
+	partitionColumns := map[string]bool{}
+	if !normalized {
+		if partitionRegex != "" {
+			for _, field := range parseExpectedPartitionFields(t, partitionRegex) {
+				partitionColumns[testutils.Reformat(field.Column)] = true
+			}
+		}
+		require.Empty(t, rawSchemaFailures(icebergSchema, datatypeSchema, partitionColumns),
+			"%s was synced with normalization off, so its columns are the olake columns, its partition columns and %q", fullTableName, rawDataColumn)
+	}
 	for col, dbType := range datatypeSchema {
+		if !normalized && !partitionColumns[col] {
+			continue
+		}
 		iceType, found := icebergSchema[col]
 		require.True(t, found, "Column %s not found in Iceberg schema", col)
 
@@ -181,7 +210,9 @@ func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema
 			"Data type mismatch for column %s: expected %s, got %s", col, expectedIceType, iceType)
 	}
 	t.Logf("Verified datatypes in Iceberg after sync")
-	verifyIcebergBinaryTypes(ctx, t, spark, fullTableName, datatypeSchema, typeMapping)
+	if normalized {
+		verifyIcebergBinaryTypes(ctx, t, spark, fullTableName, datatypeSchema, typeMapping)
+	}
 	// Verify datatypes for CDC/default columns as well
 	if isCDC {
 		for col, expectedIceType := range defaultCDCColumnsSchema {
@@ -268,11 +299,15 @@ func VerifyIcebergNoDuplicates(ctx context.Context, t *testing.T, tableName, ice
 		opSymbol, distinct, expectedRowCountByOpType)
 }
 
-// VerifyParquetSync verifies that data was correctly synchronized to Parquet files in MinIO. partitionRegex is the
-// regex the table was synced with, in the Parquet writer's format ("" for an unpartitioned table): the data files
-// must lie in the folders it gives.
-func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema, typeMapping map[string]string, defaultCDCColumnsSchema map[string]string, rowExpectation RowExpectation, opSymbol, partitionRegex, driver string, isCDC bool, excludedColumns []string) {
+// VerifyParquetSync verifies that data was correctly synchronized to Parquet files in MinIO. settings are the stream's
+// settings the table was synced with: its excluded columns, its normalization, and its Parquet partition regex ("" for
+// an unpartitioned table), whose folders the data files must lie in.
+//
+// With normalization off, the files hold the olake columns and each source row as JSON
+// in "data": the rows are matched by the key read from that JSON, and no source column may be a column.
+func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema, typeMapping map[string]string, defaultCDCColumnsSchema map[string]string, rowExpectation RowExpectation, opSymbol, driver string, isCDC bool, settings testutils.StreamSettings) {
 	t.Helper()
+	partitionRegex, excludedColumns, normalized := settings.ParquetPartitionRegex, settings.ExcludedColumns, settings.NormalizationEnabled()
 	requireExpectations(t, datatypeSchema, defaultCDCColumnsSchema, rowExpectation.Expected, opSymbol, driver, isCDC)
 	ctx := t.Context()
 
@@ -343,10 +378,19 @@ func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema
 		}
 	}
 	// every row the sync wrote for this op type is expected, once, and every expected row is there
-	expectedRows := rowExpectation.match(t, destRows, "Parquet")
+	var expectedRows []map[string]any
+	if normalized {
+		expectedRows = rowExpectation.match(t, destRows, "Parquet")
+	} else {
+		expectedRows = rowExpectation.matchNonNormalizedRows(t, destRows, "Parquet")
+	}
 	for rowIdx, parquetMap := range destRows {
 		for key, expected := range expectedRows[rowIdx] {
 			val, ok := parquetMap[key]
+			if !normalized && !ok {
+				// not a column: the value is in the row's "data" JSON, in JSON's types, not the destination's
+				continue
+			}
 			require.Truef(t, ok, "Row %d: missing column %q in Parquet result", rowIdx, key)
 			if isNaN(expected) && isNaN(val) {
 				continue
@@ -389,7 +433,14 @@ func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema
 	}
 
 	require.NotEmpty(t, typeMapping, "the %s suite declares no type mapping; set Test.TypeMapping", driver)
+	if !normalized {
+		require.Empty(t, rawSchemaFailures(parquetSchema, datatypeSchema, nil),
+			"%s/%s was synced with normalization off, so its columns are the olake columns and %q", parquetDB, tableName, rawDataColumn)
+	}
 	for col, dbType := range datatypeSchema {
+		if !normalized {
+			continue
+		}
 		pqType, found := parquetSchema[col]
 		require.True(t, found, "Column %s not found in Parquet schema", col)
 
@@ -399,7 +450,9 @@ func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema
 			"Data type mismatch for column %s: expected %s, got %s", col, expectedType, pqType)
 	}
 	t.Logf("Verified datatypes in Parquet after sync")
-	verifyParquetBinaryTypes(ctx, t, parquetDB, tableName, datatypeSchema, typeMapping)
+	if normalized {
+		verifyParquetBinaryTypes(ctx, t, parquetDB, tableName, datatypeSchema, typeMapping)
+	}
 	// Verify datatypes for CDC/default columns as well
 	if isCDC {
 		for col, expectedPqType := range defaultCDCColumnsSchema {

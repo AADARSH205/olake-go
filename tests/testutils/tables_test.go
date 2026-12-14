@@ -91,6 +91,38 @@ func TestUpdateSelectedStreamsKeepsEveryRequestedStreamWithItsOwnSettings(t *tes
 	}
 }
 
+// A stream is selected with normalization on unless its own settings turn it off; the other streams keep theirs.
+func TestUpdateSelectedStreamsWritesEachStreamsNormalization(t *testing.T) {
+	on, off := true, false
+	for _, tc := range []struct {
+		name    string
+		setting *bool
+		want    bool
+	}{
+		{"not set is on", nil, true},
+		{"set on", &on, true},
+		{"set off", &off, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := twoStreamCatalog(t, "ns")
+			err := UpdateSelectedStreams(cfg, "ns", []StreamSelection{
+				{Name: "t_a", StreamSettings: StreamSettings{Normalization: tc.setting}},
+				{Name: "t_b"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := selectedByName(t, cfg, "ns")
+			if got["t_a"]["normalization"] != tc.want {
+				t.Errorf("t_a normalization = %v, want %v", got["t_a"]["normalization"], tc.want)
+			}
+			if got["t_b"]["normalization"] != true {
+				t.Errorf("t_b sets nothing, so its normalization must stay on, got %v", got["t_b"]["normalization"])
+			}
+		})
+	}
+}
+
 func TestUpdateSelectedStreamsDropsTheStreamsNotRequested(t *testing.T) {
 	cfg := twoStreamCatalog(t, "ns")
 	if err := UpdateSelectedStreams(cfg, "ns", []StreamSelection{{Name: "t_b"}}); err != nil {

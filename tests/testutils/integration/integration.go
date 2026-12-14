@@ -162,8 +162,8 @@ func (th *TestHandler) catalogTablesWithDefaultSettings() []testutils.CatalogTab
 }
 
 // catalogTablesWithSettings lists the handler's tables for a render with what the suite sets, for a sync to destinationType
-// ("iceberg" or "parquet"): each table's partition regex for that destination and its filter, normalization on,
-// and the suite's primary key and dedup keys when it has them.
+// ("iceberg" or "parquet"): each table's partition regex for that destination, its filter and its normalization
+// (on unless the table turns it off), and the suite's primary key and dedup keys when it has them.
 func (th *TestHandler) catalogTablesWithSettings(destinationType string) []testutils.CatalogTable {
 	return th.catalogTableList(true, destinationType)
 }
@@ -174,7 +174,7 @@ func (th *TestHandler) catalogTableList(withSettings bool, destinationType strin
 		table := testutils.CatalogTable{Key: spec.TableKey}
 		if withSettings {
 			settings := spec.StreamSettings
-			normalized, upsert := true, false
+			normalized, upsert := settings.NormalizationEnabled(), false
 			table.PartitionRegex = settings.DestinationPartitionRegex(destinationType)
 			table.FilterConfig = settings.FilterConfig
 			table.Normalization = &normalized
@@ -340,13 +340,13 @@ func (th *TestHandler) verifyTable(
 
 	switch destinationType {
 	case "iceberg":
-		VerifyIcebergSync(t, testTable, th.DestinationDB, datatypeSchema, th.TypeMapping, th.DefaultCDCColumnsSchema, rows, opSymbol, settings.IcebergPartitionRegex, th.Driver, isCDC, settings.ExcludedColumns)
+		VerifyIcebergSync(t, testTable, th.DestinationDB, datatypeSchema, th.TypeMapping, th.DefaultCDCColumnsSchema, rows, opSymbol, th.Driver, isCDC, settings)
 	case "parquet":
 		typeMapping := th.TypeMapping
 		if th.ParquetTypeMapping != nil {
 			typeMapping = th.ParquetTypeMapping
 		}
-		VerifyParquetSync(t, testTable, th.DestinationDB, datatypeSchema, typeMapping, th.DefaultCDCColumnsSchema, rows, opSymbol, settings.ParquetPartitionRegex, th.Driver, isCDC, settings.ExcludedColumns)
+		VerifyParquetSync(t, testTable, th.DestinationDB, datatypeSchema, typeMapping, th.DefaultCDCColumnsSchema, rows, opSymbol, th.Driver, isCDC, settings)
 	}
 }
 
