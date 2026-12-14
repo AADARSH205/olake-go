@@ -123,7 +123,9 @@ func (a *AbstractDriver) streamChanges(mainCtx context.Context, pool *pipeline.P
 
 	// Deferred before the first NewThread and reading the map when it runs: if a NewThread fails,
 	// the cleanup cancels cdcCtx and every Thread made before it aborts instead of leaking.
-	defer handleWriterCleanup(cdcCtx, cdcCtxCancel, &err, writers, "", &finalMetadataState, &clearDedup)
+	// Each writer close is a final flush and a commit to its own table; up to max_threads of them
+	// run at once, the same bound backfill uses for its chunk writers.
+	defer handleWriterCleanup(cdcCtx, cdcCtxCancel, &err, cdcWriters{writers: writers, closeLimit: a.driver.MaxConnections()}, "", &finalMetadataState, &clearDedup)
 
 	for _, stream := range streams {
 		threadID := generateThreadID(stream.ID(), "")

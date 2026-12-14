@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
@@ -47,6 +48,28 @@ func ConcurrentN(n int, fn func(i int) error) error {
 		}
 	}
 	return nil
+}
+
+// ConcurrentAll runs execute for every element of array, at most concurrency at once (one at a time
+// when concurrency < 1). Unlike Concurrent it does not fail fast: a failed execution neither cancels
+// nor skips the others, every element runs, and the errors of all failed ones are returned joined with
+// errors.Join, in array order. A panic in execute is not recovered.
+func ConcurrentAll[T any](array []T, concurrency int, execute func(one T, executionNumber int) error) error {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, max(concurrency, 1))
+	results := make([]error, len(array))
+
+	for idx, one := range array {
+		// hold the loop till a slot is available
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			results[idx] = execute(one, idx)
+		})
+	}
+
+	wg.Wait()
+	return errors.Join(results...)
 }
 
 func ConcurrentF(ctx context.Context, functions ...CtxFunc) error {
@@ -164,7 +187,7 @@ func (g *CxGroup) Ctx() context.Context {
 
 func (g *CxGroup) AddWithRetry(retryCount int, execute func(ctx context.Context) error) {
 	g.executor.Go(func() error {
-		return RetryOnBackoff(g.ctx, retryCount, constants.DefaultRetryTimeout, execute)
+		return RetryOnBackoff(g.ctx, retryCount, constants.RetryWait, execute)
 	})
 }
 

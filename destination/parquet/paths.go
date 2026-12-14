@@ -84,10 +84,10 @@ func parseBlock(match string, field destination.PartitionField) pathBlock {
 		defaultValue = fmt.Sprintf("default_%s", colName)
 	}
 	b := pathBlock{def: defaultValue, granularity: granularity}
-	switch {
-	case colName == nowColumn:
+	switch colName {
+	case nowColumn:
 		b.column = constants.OlakeTimestamp // the row's _olake_timestamp
-	case colName == field.Source:
+	case field.Source:
 		b.column = field.Column // the destination name, from the stream's ResolveColumnName
 	}
 	// Otherwise the two parses trim differently ({"col", …} or { 'col', …}): earlier versions

@@ -164,7 +164,7 @@ func (w *parquetWriter) partitionDir(p filewriter.Partition) (string, error) {
 		return filepath.Join(dest.cfg.Path, p.Key), nil
 	}
 	if w.tempDir == "" {
-		if err := os.MkdirAll(dest.tempRoot, os.ModePerm); err != nil { //nolint:gosec // the folder permissions earlier versions used
+		if err := os.MkdirAll(dest.tempRoot, os.ModePerm); err != nil {
 			return "", fmt.Errorf("failed to create parquet temp path[%s]: %s", dest.tempRoot, err)
 		}
 		dir, err := os.MkdirTemp(dest.tempRoot, parquetTempDirPattern)

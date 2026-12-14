@@ -325,7 +325,7 @@ func TestOptimisticBuildFastPath(t *testing.T) {
 	rows := make([]types.RawRecord, 4*chunkRows)
 	for i := range rows {
 		// time.Now() is nanoseconds on Linux: it must fit the µs column without an evolve.
-		rows[i] = row(i, "r", map[string]any{"id": int32(i % chunkRows), "name": i, "at": time.Now()}) //nolint:gosec // i % chunkRows fits int32
+		rows[i] = row(i, "r", map[string]any{"id": int32(i % chunkRows), "name": i, "at": time.Now()})
 	}
 	recs, err := th.toArrow(context.Background(), rows)
 	require.NoError(t, err)
@@ -475,7 +475,7 @@ func TestOptimisticBuildIsDeterministic(t *testing.T) {
 	rows := func() []types.RawRecord {
 		out := make([]types.RawRecord, 3*chunkRows)
 		for i := range out {
-			data := map[string]any{"z": int32(i % chunkRows), "a": "x", "m": float32(i)} //nolint:gosec // i % chunkRows fits int32
+			data := map[string]any{"z": int32(i % chunkRows), "a": "x", "m": float32(i)}
 			switch i % 5 {
 			case 1:
 				data["k1"] = int64(i)

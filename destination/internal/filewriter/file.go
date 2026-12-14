@@ -283,7 +283,7 @@ type LocalFile struct {
 // CreateLocalFile creates path and its missing parent folders, with the same permissions as
 // os.Create.
 func CreateLocalFile(path string) (*LocalFile, error) {
-	if err := os.MkdirAll(filepath.Dir(path), os.ModePerm); err != nil { //nolint:gosec // the folder permissions earlier versions used
+	if err := os.MkdirAll(filepath.Dir(path), os.ModePerm); err != nil {
 		return nil, fmt.Errorf("failed to create directories[%s]: %w", filepath.Dir(path), err)
 	}
 	f, err := os.Create(path)

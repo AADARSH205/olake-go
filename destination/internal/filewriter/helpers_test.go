@@ -287,14 +287,14 @@ func allTypesRecord(t testing.TB, s *arrow.Schema, start, n int) arrow.RecordBat
 		b.Field(4).(*array.Float32Builder).Append(f32)
 		b.Field(5).(*array.Float64Builder).Append(f64)
 		b.Field(6).(*array.StringBuilder).Append(fmt.Sprintf("value %d — ünïcödé %s", r, string(rune('a'+r%26))))
-		bin := []byte{byte(r), 0, byte(r >> 8), 0xff}
+		bin := []byte{byte(r), 0, byte(r >> 8), 0xff} //nolint:gosec // test bytes wrap on purpose
 		if r%11 == 0 {
 			bin = []byte{}
 		}
 		b.Field(7).(*array.BinaryBuilder).Append(bin)
 		fixed := make([]byte, 16)
 		for i := range fixed {
-			fixed[i] = byte(r + i)
+			fixed[i] = byte(r + i) //nolint:gosec // test bytes wrap on purpose
 		}
 		b.Field(8).(*array.FixedSizeBinaryBuilder).Append(fixed)
 		ts := base.Add(time.Duration(r) * time.Minute)
@@ -348,7 +348,7 @@ func concatRecords(t testing.TB, recs ...arrow.RecordBatch) arrow.RecordBatch {
 		if err != nil {
 			t.Fatalf("concatenate: %v", err)
 		}
-		defer arr.Release()
+		t.Cleanup(arr.Release)
 		cols[i] = arr
 	}
 	rec := array.NewRecordBatch(recs[0].Schema(), cols, tbl.NumRows())

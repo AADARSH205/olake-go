@@ -28,17 +28,20 @@ type ParquetPartitionCase struct {
 	FullRefresh, Insert, Update, Delete []string
 }
 
-// TestParquetPartition syncs one table into a partitioned Parquet layout through a full refresh, a
-// CDC insert, evolve-schema plus a CDC update, and a CDC delete. After each sync the files it added
-// must sit in exactly the case's folders, and each folder must hold the sync's rows with the
-// expected values and column types. The suite's own filter and excluded column stay on.
+// TestParquetPartition syncs the handler's one table into a partitioned Parquet layout through a
+// full refresh, a CDC insert, evolve-schema plus a CDC update, and a CDC delete. After each sync the
+// files it added must sit in exactly the case's folders, and each folder must hold the sync's rows
+// with the expected values and column types. The table's own filter and excluded columns stay on.
 func (th *TestHandler) TestParquetPartition(t *testing.T, pc ParquetPartitionCase) {
 	ctx := t.Context()
-	testTable := th.GetTableName()
+	specs := th.tables()
+	require.Len(t, specs, 1, "the parquet partition suite drives one table")
+	key := specs[0].Key
+	th.Tables[key].PartitionRegex = pc.Regex // the handler owns its copy of the table
+	spec := th.tables()[0]
+	testTable := th.TableName(key)
 
-	th.resetTable(ctx, t)
-	require.NoError(t, testutils.UpdateSelectedStreams(th.TestConfig, th.Namespace, pc.Regex, th.FilterConfig, []string{testTable}, []string{th.ColumnToExclude}),
-		"failed to set the parquet partition regex in the catalog")
+	th.resetTable(ctx, t) // renders the catalog with the case's regex
 	require.NoError(t, testutils.DeleteParquetTable(t, th.DestinationDB, testTable), "failed to reset the parquet table")
 
 	steps := []struct {
@@ -50,10 +53,10 @@ func (th *TestHandler) TestParquetPartition(t *testing.T, pc ParquetPartitionCas
 		evolved    bool
 		folders    []string
 	}{
-		{"Full-Refresh", nil, false, "r", th.ExpectedData, false, pc.FullRefresh},
-		{"CDC - insert", []string{"insert"}, true, "c", th.ExpectedData, false, pc.Insert},
+		{"Full-Refresh", nil, false, "r", spec.ExpectedData, false, pc.FullRefresh},
+		{"CDC - insert", []string{"insert"}, true, "c", spec.ExpectedData, false, pc.Insert},
 		{"CDC - update", []string{"evolve-schema", "update"}, true, "u",
-			testutils.Ternary(th.ExpectedCDCUpdatedData != nil, th.ExpectedCDCUpdatedData, th.ExpectedUpdatedData).(map[string]interface{}), true, pc.Update},
+			testutils.Ternary(spec.ExpectedCDCUpdatedData != nil, spec.ExpectedCDCUpdatedData, spec.ExpectedUpdatedData).(map[string]interface{}), true, pc.Update},
 		{"CDC - delete", []string{"delete"}, true, "d", nil, true, pc.Delete},
 	}
 	// Each sync continues from the state the previous one wrote, so stop at the first failure.
@@ -85,7 +88,7 @@ func (th *TestHandler) TestParquetPartition(t *testing.T, pc ParquetPartitionCas
 
 			// A partition folder holds files like a table folder does, so each is verified as one.
 			for _, folder := range folders {
-				th.verifyParquet(t, path.Join(testTable, folder), step.opSymbol, step.expected, step.evolved, step.name != "Full-Refresh")
+				th.verifyParquet(t, spec, path.Join(testTable, folder), step.opSymbol, step.expected, step.evolved, step.name != "Full-Refresh")
 			}
 		}); !passed {
 			t.Logf("stopping after %q failed; the remaining syncs depend on the state it did not write", step.name)

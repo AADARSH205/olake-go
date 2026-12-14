@@ -73,10 +73,10 @@ func (p *deletePlanner) Plan(ops []byte, ids *array.String,
 			constants.OpType, len(ops), ids.Len())
 	}
 	equality := p.mode == types.UpdateTypeEquality
-	plan := make([]rowPlan, ids.Len())
-	inRecord := make(map[string]int, ids.Len()) // key → last row of this record that has it
-	for i := range plan {
-		op, key := ops[i], ids.Value(i) // key points into the record: it must not outlive Plan
+	plan := make([]rowPlan, len(ops))
+	inRecord := make(map[string]int, len(ops)) // key → last row of this record that has it
+	for i, op := range ops {
+		key := ids.Value(i) // key points into the record: it must not outlive Plan
 		pl := &plan[i]
 		pl.prevRow = -1
 		window := p.dedup

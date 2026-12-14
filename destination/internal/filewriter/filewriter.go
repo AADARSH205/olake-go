@@ -23,6 +23,8 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/compute"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+
+	"github.com/datazip-inc/olake/constants"
 )
 
 // Kind is what a file holds.
@@ -46,10 +48,11 @@ func (k Kind) String() string {
 	return fmt.Sprintf("kind(%d)", int(k))
 }
 
-// Default target sizes, used when Spec.TargetSize is not set.
-const (
-	DefaultDataTargetSize   int64 = 512 << 20
-	DefaultDeleteTargetSize int64 = 64 << 20
+// Default target sizes, used when Spec.TargetSize is not set. The memory tests lower them through
+// the *FileSizeTestEnv variables.
+var (
+	DefaultDataTargetSize   = constants.SizeFromEnv(constants.ArrowDataFileSizeTestEnv, 512<<20)
+	DefaultDeleteTargetSize = constants.SizeFromEnv(constants.ArrowDeleteFileSizeTestEnv, 64<<20)
 )
 
 // Spec is set once by the engine, per file kind per Writer.
@@ -593,7 +596,7 @@ func splitRows(ctx context.Context, rec arrow.RecordBatch, parts []Partition, of
 	order := make([]int32, len(of))
 	next := slices.Clone(start[:len(parts)])
 	for i, g := range of {
-		order[next[g]] = int32(i) //nolint:gosec // rows < 2^31
+		order[next[g]] = int32(i)
 		next[g]++
 	}
 	src := rec // every partition one run: order is 0, 1, 2…, so rec is already in place

@@ -64,7 +64,7 @@ func allTypesRows(n int) []row {
 				fixed[j] = byte(i + j)
 			}
 			r["b"] = i%2 == 0
-			r["i32"] = int32(i*31 - 1000) //nolint:gosec // i is a small row number
+			r["i32"] = int32(i*31 - 1000)
 			r["i64"] = int64(i) * -1_000_003
 			r["f32"] = float32(i) / 3
 			r["f64"] = float64(i) * 1.25

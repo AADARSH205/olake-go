@@ -75,7 +75,7 @@ func (d *parquetDestination) Check(ctx context.Context, _ []destination.TableSet
 		return errNoDestination()
 	}
 
-	if err := os.MkdirAll(root, os.ModePerm); err != nil { //nolint:gosec // the folder permissions earlier versions used
+	if err := os.MkdirAll(root, os.ModePerm); err != nil {
 		return fmt.Errorf("failed to create path: %w", err)
 	}
 	tempFile, err := os.CreateTemp(root, "temporary-*.txt")

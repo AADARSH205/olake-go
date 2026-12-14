@@ -253,7 +253,7 @@ func TestRowGroupsCloseBySize(t *testing.T) {
 	var recs []arrow.RecordBatch
 	for i := range 20 {
 		rec := allTypesRecord(t, s, i*500, 500)
-		defer rec.Release()
+		t.Cleanup(rec.Release)
 		recs = append(recs, rec)
 		if err := f.Write(context.Background(), rec); err != nil {
 			t.Fatal(err)

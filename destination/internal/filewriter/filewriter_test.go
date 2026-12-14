@@ -1024,7 +1024,7 @@ func wantSplit(ps []int64) (keys []string, rows [][]int32) {
 			keys = append(keys, strconv.FormatInt(p, 10))
 			rows = append(rows, nil)
 		}
-		rows[g] = append(rows[g], int32(i)) //nolint:gosec // test sizes
+		rows[g] = append(rows[g], int32(i))
 	}
 	return keys, rows
 }

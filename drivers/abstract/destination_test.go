@@ -265,7 +265,7 @@ func TestHandleWriterCleanupClosesThreads(t *testing.T) {
 				require.NoError(t, err)
 				threads[s.ID()] = thread
 			}
-			var writer any = threads
+			var writer any = cdcWriters{writers: threads, closeLimit: 1}
 			if tc.single {
 				writer = threads["public.a"]
 			}
