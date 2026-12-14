@@ -730,6 +730,7 @@ public class IcebergTableOperator {
                return partitionData;
           }
 
+          List<Types.NestedField> partitionFields = spec.partitionType().fields();
           for (int i = 0; i < partitionValues.size() && i < spec.fields().size(); i++) {
                ArrowPayload.FileMetadata.PartitionValue protoValue = partitionValues.get(i);
                Object value = switch (protoValue.getValueCase()) {
@@ -743,11 +744,27 @@ public class IcebergTableOperator {
                     case DECIMAL_VALUE -> new BigDecimal(protoValue.getDecimalValue());
                     case VALUE_NOT_SET -> null;
                };
-               partitionData.set(i, value);
+               partitionData.set(i, widenToFieldType(value, partitionFields.get(i).type()));
           }
 
          return partitionData;
   }
+
+     /**
+      * A file opened before its partition column was widened (int to long, float to double)
+      * carries the narrower value, while the spec at commit has the wider type. Iceberg allows
+      * only these two widenings, and both keep the value, so the value is converted here rather
+      * than refused by PartitionData.
+      */
+     static Object widenToFieldType(Object value, Type fieldType) {
+          if (value instanceof Integer n && fieldType.typeId() == Type.TypeID.LONG) {
+               return n.longValue();
+          }
+          if (value instanceof Float f && fieldType.typeId() == Type.TypeID.DOUBLE) {
+               return f.doubleValue();
+          }
+          return value;
+     }
 
   private void updateJsonState(Table table, UpdateProperties updateProperties, String threadId, String payload) {
       try {

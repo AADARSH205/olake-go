@@ -681,8 +681,7 @@ func TestLiveEqualityWritersInParallel(t *testing.T) {
 }
 
 // TestLiveSchemaEvolution adds a column and widens int to long while a second Writer still
-// writes with the older schema. Unpartitioned: widening a partition column while another Writer
-// holds the older schema needs Java to re-read the table before registering, which it does not do.
+// writes with the older schema. TestLiveWidenPartitionColumn covers a widened partition column.
 func TestLiveSchemaEvolution(t *testing.T) {
 	d := liveDestination(t)
 	ns := liveNamespace(t, d)
@@ -732,6 +731,45 @@ func TestLiveSchemaEvolution(t *testing.T) {
 
 	rows := spark(t, ns, "evolve", fmt.Sprintf("SELECT _olake_id, n, x FROM %s.evolve ORDER BY _olake_id", ns))
 	assert.Equal(t, [][]string{{"_olake_id", "n", "x"}, {"new", "5000000000", "hi"}, {"old", "7", "NULL"}}, rows)
+}
+
+// TestLiveWidenPartitionColumn widens an identity partition column from int to long while files
+// opened with the int value are still uncommitted: in the Writer that widens it, and in a second
+// Writer that still writes with the older schema. Both commits register those files against the
+// widened spec.
+func TestLiveWidenPartitionColumn(t *testing.T) {
+	d := liveDestination(t)
+	ns := liveNamespace(t, d)
+	ctx := context.Background()
+	settings := testSettings(ns, "widen", types.UpdateTypeEquality, intCol("n"))
+	settings.PartitionRegex = "/{n, identity}"
+	settings.Partition = []destination.PartitionField{{Column: "n", Source: "n", Args: []string{"identity"}}}
+	table, err := d.OpenTable(ctx, settings)
+	require.NoError(t, err)
+	defer table.Close(ctx)
+	old := table.Schema()
+
+	a, _, err := table.NewWriter(ctx, destination.WriterOptions{ID: "widen-a", Backfill: true})
+	require.NoError(t, err)
+	b, _, err := table.NewWriter(ctx, destination.WriterOptions{ID: "widen-b", Backfill: true})
+	require.NoError(t, err)
+	require.NoError(t, a.Write(ctx, recordOf(t, old, testRow{"_olake_id": "a1", "n": 1})))
+	require.NoError(t, b.Write(ctx, recordOf(t, old, testRow{"_olake_id": "b1", "n": 2})))
+
+	fields := slices.Clone(old.Fields())
+	fields[old.FieldIndices("n")[0]].Type = arrow.PrimitiveTypes.Int64
+	evolved, err := a.EvolveSchema(ctx, arrow.NewSchema(fields, nil))
+	require.NoError(t, err)
+	require.NoError(t, a.Write(ctx, recordOf(t, evolved, testRow{"_olake_id": "a2", "n": 1 << 40})))
+	require.NoError(t, b.Write(ctx, recordOf(t, old, testRow{"_olake_id": "b2", "n": 3}))) // the older schema, as it is
+
+	require.NoError(t, a.Commit(ctx, nil))
+	require.NoError(t, b.Commit(ctx, nil))
+
+	rows := spark(t, ns, "widen", fmt.Sprintf("SELECT _olake_id, n FROM %s.widen ORDER BY _olake_id", ns))
+	assert.Equal(t, [][]string{{"_olake_id", "n"}, {"a1", "1"}, {"a2", "1099511627776"}, {"b1", "2"}, {"b2", "3"}}, rows)
+	parts := spark(t, ns, "widen", fmt.Sprintf("SELECT partition.n FROM %s.widen.partitions ORDER BY partition.n", ns))
+	assert.Equal(t, [][]string{{"n"}, {"1"}, {"2"}, {"3"}, {"1099511627776"}}, parts)
 }
 
 // TestLiveRetriedBackfillChunk commits a chunk, then runs it again with the same ID, as a

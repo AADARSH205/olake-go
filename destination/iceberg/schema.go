@@ -255,7 +255,7 @@ func fieldWithID(name string, t arrow.DataType, nullable bool, id int) arrow.Fie
 }
 
 // changes is what proposed needs from the table, by Iceberg's own type rule (the union iceberg-go
-// and Kafka Connect apply), rechecked by evolveSchema under the Table's lock. In proposed order:
+// applies), rechecked by evolveSchema under the Table's lock. In proposed order:
 //
 //	column cur lacks                                     → add (optional), no field ID yet
 //	same type, or cur holds the proposed type            → nothing (cur long, proposed int: a
