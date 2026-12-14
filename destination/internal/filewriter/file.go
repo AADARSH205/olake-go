@@ -144,6 +144,9 @@ func (f *parquetFile) Write(ctx context.Context, rec arrow.RecordBatch) error {
 		}
 		f.rg = rg
 	}
+	// TODO(perf follow-up PR): each file encodes its columns one at a time.
+	// Decide there whether to encode them in parallel; Writers already run in parallel, so measure
+	// CPU and memory before and after.
 	for i, field := range f.schema.Fields() { // ParquetSchema keeps the Arrow column order
 		cw, err := f.rg.Column(i)
 		if err != nil {

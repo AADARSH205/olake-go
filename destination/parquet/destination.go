@@ -53,7 +53,7 @@ func newDestination(cfg any) (destination.Destination, error) {
 		d.store = store
 		// TODO(streaming-upload PR): recheck temp disk. Finished files stay here until commit, so a
 		// sync needs about max_threads x file size (staging ~12 MB vs v2 ~172 MB for 3M rows, 16
-		// threads). Upload files as they close, or honour local_path with a fallback to TempDir.
+		// threads). Upload files as they close, or honor local_path with a fallback to TempDir.
 		d.tempRoot = os.TempDir()
 	}
 	return d, nil
