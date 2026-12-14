@@ -118,6 +118,18 @@ func TestMySQLBinarySync(t *testing.T) {
 			},
 		},
 		{
+			// bucket and truncate on binary columns, and identity on a variable-length binary: the arrow writer's
+			// bucket and truncate byte branches, and the Iceberg library's on the legacy writer. Parquet has no
+			// bucket or truncate, so its regex holds only the identity field.
+			name:    "partition_binary_transforms",
+			setRows: setMySQLBinaryKeyExpectedRows,
+			configure: func(cfg *integration.TestHandler) {
+				cfg.Tables[mysqlDefaultTableKey].PrimaryKey = "id_cursor_binary"
+				cfg.Tables[mysqlDefaultTableKey].IcebergPartitionRegex = "/{data_fixed_binary,bucket[4]}/{data_blob,truncate[4]}/{data_varbinary,identity}"
+				cfg.Tables[mysqlDefaultTableKey].ParquetPartitionRegex = "/{data_varbinary,null_data_varbinary,}"
+			},
+		},
+		{
 			// keeps only the filtered rows (X'00' padded to BINARY(16)) and the updated row the update phase
 			// asserts, whose X'FFFE' is not valid UTF-8
 			name:    "filter_inclusive",

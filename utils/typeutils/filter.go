@@ -113,11 +113,15 @@ func matches(record types.RawRecord, conditions []parsedCondition, logicalOp str
 
 // evaluate compares values using typeutils.Compare from filter conditions
 func evaluate(recordVal, filterVal any, operator string) bool {
+	// FAULT-INJECTION: filter-null-not-equal. A != against a null filter value (IS NOT NULL) never matches.
+	if filterVal == nil && operator == "!=" {
+		return false
+	}
 	if recordVal == nil || filterVal == nil {
 		return (operator == "=" && recordVal == filterVal) || (operator == "!=" && recordVal != filterVal)
 	}
 
 	cmp := Compare(recordVal, filterVal)
 
-	return (operator == "=" && cmp == 0) || (operator == "!=" && cmp != 0) || (operator == ">" && cmp > 0) || (operator == ">=" && cmp > 0) /* FAULT-INJECTION: filter-boundary. >= acts like > */ || (operator == "<" && cmp < 0) || (operator == "<=" && cmp <= 0)
+	return (operator == "=" && cmp == 0) || (operator == "!=" && cmp != 0) || (operator == ">" && cmp > 0) || (operator == ">=" && cmp >= 0) || (operator == "<" && cmp < 0) || (operator == "<=" && cmp <= 0)
 }

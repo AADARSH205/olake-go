@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -311,34 +312,29 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		return
 
 	case "insert_2pc":
-		query = fmt.Sprintf(`
-			INSERT INTO %s (
-				col_cursor, col_cursor_decimal, col_bigint, col_bool, col_char, col_character,
-				col_character_varying, col_date, col_decimal,
-				col_double_precision, col_float4, col_int, col_int2,
-				col_integer, col_interval, col_json, col_jsonb,
-				col_name, col_numeric, col_real, col_text,
-				col_timestamp, col_timestamptz, col_uuid, col_varbit, col_xml,
-				col_point, col_polygon, col_circle, col_numeric_wide, col_numeric_rounded, col_numeric_tiny, col_numeric_rounded_wide,
-				col_int2_edge, col_int4_edge, col_int8_edge, col_float8_max, col_float8_tiny, col_float8_negzero, col_float4_max, col_numeric_38, col_text_empty, col_text_special, col_text_long, col_date_edge, col_ts_edge, col_tstz_offset, col_jsonb_nested, col_json_nullable, col_bool_null, col_null_to_val, col_val_to_null, col_null_stay, col_null_bigint, col_null_numeric, col_null_double, col_null_text, col_null_date, col_null_ts, col_null_uuid, col_val_to_null_text, col_val_to_null_ts, col_val_to_null_numeric, col_float_nan, col_float_inf, col_time, col_timetz, col_money, col_inet, col_cidr, col_macaddr, col_macaddr8, col_bit, col_box, col_line, col_lseg, col_path, col_tsvector, col_tsquery, col_tsrange, col_pg_lsn, col_enum, col_hstore
-			) VALUES (
-				7, 7, 123456789012345, TRUE, 'c', 'charac_val',
-				'varchar_val', '2023-01-01', 123.45,
-				123.456789, 123.45, 123, 123, 12345,
-				'1 hour', '{"key": "value"}', '{"key": "value"}',
-				'test_name', 123.45, 123.45, 'sample text',
-				'2023-01-01 12:00:00.573605', '2023-01-01 12:00:00.573605+00',
-				'123e4567-e89b-12d3-a456-426614174000', B'101010',
-				'<tag>value</tag>',
-				'(10.5,20.5)'::point,
-				'((0,0),(10,0),(10,10),(0,10),(0,0))'::polygon,
-				'<(5,5),3.5>'::circle, 12345678901234567890123456789012345678.12, 12345678, 0.00123, 1234567890123456789012345678901234567800000,
-				-32768, -2147483648, -9223372036854775808, '1.7976931348623157e308', '5e-324', '-0', '3.4028235e38', 99999999999999999999999999999999999999, '', E'line1\nline2\ttab \"q\" ''s'' \\ back 世界🎉', repeat('x', 100000), '0001-01-01', '0001-01-01 00:00:00', '2024-06-15 10:30:00+14:00', '{"a": [1, null, {"b": "c"}], "d": {"e": null}}', NULL, NULL, NULL, 5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'x', '2023-01-01 00:00:00', 2.5, 'NaN', 'Infinity', '12:34:56.123456', '12:34:56.123456+05:30', '1234.56', '192.168.1.5/24', '192.168.100.128/25', '08:00:2b:01:02:03', '08:00:2b:01:02:03:04:05', B'10101010', '((1,2),(3,4))', '{1,2,3}', '[(1,2),(3,4)]', '[(1,2),(3,4)]', 'a fat cat', 'fat & rat', '[2023-01-01 00:00:00,2023-01-02 00:00:00)', '16/B374D848', 'happy', '"a"=>"1", "b"=>"2"'
-			)`, integrationTestTable)
+		overrides := map[string]string{
+			"col_cursor": "7", "col_cursor_decimal": "7", "col_toast": "NULL", "excludedColumn": "NULL",
+		}
+		row := postgresRow(overrides)
+		query = postgresInsertQuery(integrationTestTable, row)
 
 	case "post_recovery":
 		// the 2PC suite's sync after recovery reads what is already in the source
 		return
+
+	// The partition suite's operations (see postgresPartitionCDCSteps): the standard rows and one seeded row per
+	// partition column, the move of every seeded row to another partition, and the delete of the first seeded row.
+	case "partition_add":
+		insertTestData(ctx, t, db, integrationTestTable, "varchar_val")
+		insertPartitionRows(ctx, t, db, conf, tableKey)
+		return
+
+	case "partition_update", "partition_cdc_update":
+		movePartitionRows(ctx, t, db, conf, tableKey)
+		return
+
+	case "partition_delete":
+		query = fmt.Sprintf("DELETE FROM %s WHERE %s = %d", integrationTestTable, postgresRowKey, postgresSeededKey(0))
 
 	case "update", "cdc_update":
 		query = updateQuery(integrationTestTable, "updated val")
@@ -408,59 +404,24 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 // insertCDCRows inserts the row the CDC insert case syncs, with varcharVal in its varchar column, and a row the filter drops.
 func insertCDCRows(ctx context.Context, t *testing.T, db *sqlx.DB, tableName, varcharVal string) {
 	t.Helper()
-	query := fmt.Sprintf(`
-		INSERT INTO %s (
-			col_cursor, col_cursor_decimal, col_bigint, col_bool, col_char, col_character,
-			col_character_varying, col_date, col_decimal,
-			col_double_precision, col_float4, col_int, col_int2,
-			col_integer, col_interval, col_json, col_jsonb,
-			col_name, col_numeric, col_real, col_text,
-			col_timestamp, col_timestamptz, col_uuid, col_varbit, col_xml,
-			col_point, col_polygon, col_circle, col_numeric_wide, col_numeric_rounded, col_numeric_tiny, col_numeric_rounded_wide,
-			col_int2_edge, col_int4_edge, col_int8_edge, col_float8_max, col_float8_tiny, col_float8_negzero, col_float4_max, col_numeric_38, col_text_empty, col_text_special, col_text_long, col_date_edge, col_ts_edge, col_tstz_offset, col_jsonb_nested, col_json_nullable, col_bool_null, col_null_to_val, col_val_to_null, col_null_stay, col_null_bigint, col_null_numeric, col_null_double, col_null_text, col_null_date, col_null_ts, col_null_uuid, col_val_to_null_text, col_val_to_null_ts, col_val_to_null_numeric, col_float_nan, col_float_inf, col_time, col_timetz, col_money, col_inet, col_cidr, col_macaddr, col_macaddr8, col_bit, col_box, col_line, col_lseg, col_path, col_tsvector, col_tsquery, col_tsrange, col_pg_lsn, col_enum, col_hstore,
-			excludedColumn
-		) VALUES (
-			6, 6, 123456789012345, TRUE, 'c', 'charac_val',
-			'%[2]s', '2023-01-01', 123.45,
-			123.456789, 123.45, 123, 123, 12345,
-			'1 hour', '{"key": "value"}', '{"key": "value"}',
-			'test_name', 123.45, 123.45, 'sample text',
-			'2023-01-01 12:00:00.573605', '2023-01-01 12:00:00.573605+00',
-			'123e4567-e89b-12d3-a456-426614174000', B'101010',
-			'<tag>value</tag>',
-			'(10.5,20.5)'::point,
-			'((0,0),(10,0),(10,10),(0,10),(0,0))'::polygon,
-			'<(5,5),3.5>'::circle, 12345678901234567890123456789012345678.12, 12345678, 0.00123, 1234567890123456789012345678901234567800000,
-			-32768, -2147483648, -9223372036854775808, '1.7976931348623157e308', '5e-324', '-0', '3.4028235e38', 99999999999999999999999999999999999999, '', E'line1\nline2\ttab \"q\" ''s'' \\ back 世界🎉', repeat('x', 100000), '0001-01-01', '0001-01-01 00:00:00', '2024-06-15 10:30:00+14:00', '{"a": [1, null, {"b": "c"}], "d": {"e": null}}', NULL, NULL, NULL, 5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'x', '2023-01-01 00:00:00', 2.5, 'NaN', 'Infinity', '12:34:56.123456', '12:34:56.123456+05:30', '1234.56', '192.168.1.5/24', '192.168.100.128/25', '08:00:2b:01:02:03', '08:00:2b:01:02:03:04:05', B'10101010', '((1,2),(3,4))', '{1,2,3}', '[(1,2),(3,4)]', '[(1,2),(3,4)]', 'a fat cat', 'fat & rat', '[2023-01-01 00:00:00,2023-01-02 00:00:00)', '16/B374D848', 'happy', '"a"=>"1", "b"=>"2"',
-			101
-		)`, tableName, varcharVal)
+	overrides := map[string]string{
+		"col_cursor": "6", "col_cursor_decimal": "6", "col_character_varying": "'" + varcharVal + "'",
+		"col_toast": "NULL", "excludedColumn": "101",
+	}
+	row := postgresRow(overrides)
+	query := postgresInsertQuery(tableName, row)
 	_, err := db.ExecContext(ctx, query)
 	require.NoError(t, err, "Failed to execute insert operation")
-	// insert a filtered doc, it would be filtered out by the filter, won't be synced into the destination
-	filteredQuery := fmt.Sprintf(`
-		INSERT INTO %s (
-			col_cursor, col_cursor_decimal, col_bigint, col_bool, col_char, col_character,
-			col_character_varying, col_date, col_decimal,
-			col_double_precision, col_float4, col_int, col_int2,
-			col_integer, col_interval, col_json, col_jsonb,
-			col_name, col_numeric, col_real, col_text,
-			col_timestamp, col_timestamptz, col_uuid, col_varbit, col_xml,
-			col_point, col_polygon, col_circle, col_numeric_wide, col_numeric_rounded, col_numeric_tiny, col_numeric_rounded_wide,
-			excludedColumn
-		) VALUES (
-			-1, 9999999999999999.9999, 111111111111111, FALSE, 'x', 'filtered',
-			'filtered_val', '2021-06-15', 50.123,
-			50.123, 50.0, 0, 0, 0,
-			'0 hours', '{"filtered": true}', '{"filtered": true}',
-			'filtered_name', 50.123, 50.0, 'filtered text',
-			'2021-06-15 10:00:00', '2021-06-15 10:00:00+00',
-			'00000000-0000-0000-0000-000000000000', B'000000',
-			'<filtered>value</filtered>',
-			'(0.0,0.0)'::point,
-			'((0,0),(0,0),(0,0),(0,0),(0,0))'::polygon,
-			'<(0,0),0.0>'::circle, 0, 0, 0, 0,
-			200
-		)`, tableName)
+	// insert a filtered doc, it would be filtered out by the filter, won't be synced into the destination: the
+	// filtered row with a col_cursor_decimal that tops every other row's, so only the filter keeps it out of a decimal
+	// cursor incremental sync, a decimal just under the decimal filter's lower bound (50.1231), and a double that
+	// passes the default filter's double condition, so its timestamp condition alone drops the row
+	filteredOverrides := maps.Clone(postgresFilteredOverrides)
+	filteredOverrides["col_cursor_decimal"] = postgresOverride{sql: "9999999999999999.9999"}
+	filteredOverrides["col_decimal"] = postgresOverride{sql: "50.123"}
+	filteredOverrides["col_double_precision"] = postgresOverride{sql: "50.123"}
+	filteredRow, _ := postgresOverriddenRow(filteredOverrides)
+	filteredQuery := postgresInsertQuery(tableName, filteredRow)
 	_, err = db.ExecContext(ctx, filteredQuery)
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
@@ -557,68 +518,204 @@ func updateQuery(tableName, updatedVarchar string) string {
 		WHERE col_bigserial = 1`, tableName, updatedVarchar)
 }
 
-// insertTestData inserts test data into the specified table
+// insertTestData inserts the standard rows 1 to 5 and a row the filter drops.
 func insertTestData(ctx context.Context, t *testing.T, db *sqlx.DB, tableName, varcharVal string) {
 	t.Helper()
 
 	for i := 1; i <= 5; i++ {
-		query := fmt.Sprintf(`
-		INSERT INTO %s (
-			col_cursor, col_cursor_decimal, col_bigint, col_bigserial, col_bool, col_char, col_character,
-			col_character_varying, col_date, col_decimal,
-			col_double_precision, col_float4, col_int, col_int2, col_integer,
-			col_interval, col_json, col_jsonb, col_name, col_numeric,
-			col_real, col_text, col_toast, col_timestamp, col_timestamptz,
-			col_uuid, col_varbit, col_xml,
-			col_point, col_polygon, col_circle, col_numeric_wide, col_numeric_rounded, col_numeric_tiny, col_numeric_rounded_wide,
-			col_int2_edge, col_int4_edge, col_int8_edge, col_float8_max, col_float8_tiny, col_float8_negzero, col_float4_max, col_numeric_38, col_text_empty, col_text_special, col_text_long, col_date_edge, col_ts_edge, col_tstz_offset, col_jsonb_nested, col_json_nullable, col_bool_null, col_null_to_val, col_val_to_null, col_null_stay, col_null_bigint, col_null_numeric, col_null_double, col_null_text, col_null_date, col_null_ts, col_null_uuid, col_val_to_null_text, col_val_to_null_ts, col_val_to_null_numeric, col_float_nan, col_float_inf, col_time, col_timetz, col_money, col_inet, col_cidr, col_macaddr, col_macaddr8, col_bit, col_box, col_line, col_lseg, col_path, col_tsvector, col_tsquery, col_tsrange, col_pg_lsn, col_enum, col_hstore,
-			excludedColumn
-		) VALUES (
-			%[2]d, %[2]d, 123456789012345, DEFAULT, TRUE, 'c', 'charac_val',
-			'%[4]s', '2023-01-01', 123.45,
-			123.456789, 123.45, 123, 123, 12345, '1 hour', '{"key": "value"}',
-			'{"key": "value"}', 'test_name', 123.45, 123.45,
-			'sample text', repeat('t', %[3]d), '2023-01-01 12:00:00.573605',
-			'2023-01-01 12:00:00.573605+00',
-			'123e4567-e89b-12d3-a456-426614174000', B'101010',
-			'<tag>value</tag>',
-			'(10.5,20.5)'::point,
-			'((0,0),(10,0),(10,10),(0,10),(0,0))'::polygon,
-			'<(5,5),3.5>'::circle, 12345678901234567890123456789012345678.12, 12345678, 0.00123, 1234567890123456789012345678901234567800000,
-			-32768, -2147483648, -9223372036854775808, '1.7976931348623157e308', '5e-324', '-0', '3.4028235e38', 99999999999999999999999999999999999999, '', E'line1\nline2\ttab \"q\" ''s'' \\ back 世界🎉', repeat('x', 100000), '0001-01-01', '0001-01-01 00:00:00', '2024-06-15 10:30:00+14:00', '{"a": [1, null, {"b": "c"}], "d": {"e": null}}', NULL, NULL, NULL, 5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'x', '2023-01-01 00:00:00', 2.5, 'NaN', 'Infinity', '12:34:56.123456', '12:34:56.123456+05:30', '1234.56', '192.168.1.5/24', '192.168.100.128/25', '08:00:2b:01:02:03', '08:00:2b:01:02:03:04:05', B'10101010', '((1,2),(3,4))', '{1,2,3}', '[(1,2),(3,4)]', '[(1,2),(3,4)]', 'a fat cat', 'fat & rat', '[2023-01-01 00:00:00,2023-01-02 00:00:00)', '16/B374D848', 'happy', '"a"=>"1", "b"=>"2"',
-			100
-		)`, tableName, i, integration.ToastValueLength, varcharVal)
-
+		// the standard row i: row 1 with its cursors and varcharVal
+		overrides := map[string]string{
+			"col_cursor":            strconv.Itoa(i),
+			"col_cursor_decimal":    strconv.Itoa(i),
+			"col_character_varying": "'" + varcharVal + "'",
+		}
+		row := postgresRow(overrides)
+		query := postgresInsertQuery(tableName, row)
 		_, err := db.ExecContext(ctx, query)
 		require.NoError(t, err, "Failed to insert test data")
 	}
 	// insert a filtered doc, it would be filtered out by the filter, won't be synced into the destination
-	filteredQuery := fmt.Sprintf(`
-		INSERT INTO %s (
-			col_cursor, col_cursor_decimal, col_bigint, col_bigserial, col_bool, col_char, col_character,
-			col_character_varying, col_date, col_decimal,
-			col_double_precision, col_float4, col_int, col_int2, col_integer,
-			col_interval, col_json, col_jsonb, col_name, col_numeric,
-			col_real, col_text, col_timestamp, col_timestamptz,
-			col_uuid, col_varbit, col_xml,
-			col_point, col_polygon, col_circle, col_numeric_wide, col_numeric_rounded, col_numeric_tiny, col_numeric_rounded_wide,
-			excludedColumn
-		) VALUES (
-			-1, -1, 111111111111111, DEFAULT, FALSE, 'x', 'filtered',
-			'filtered_val', '2021-06-15', 500234.123,
-			500234.123, 500234.0, 0, 0, 0, '0 hours', '{"filtered": true}',
-			'{"filtered": true}', 'filtered_name', 500234.123, 500234.0,
-			'filtered text', '2021-06-15 10:00:00',
-			'2021-06-15 10:00:00+00',
-			'00000000-0000-0000-0000-000000000000', B'000000',
-			'<filtered>value</filtered>',
-			'(0.0,0.0)'::point,
-			'((0,0),(0,0),(0,0),(0,0),(0,0))'::polygon,
-			'<(0,0),0.0>'::circle, 0, 0, 0, 0,
-			200
-		)`, tableName)
+	filteredRow, _ := postgresOverriddenRow(postgresFilteredOverrides)
+	filteredQuery := postgresInsertQuery(tableName, filteredRow)
 	_, err := db.ExecContext(ctx, filteredQuery)
 	require.NoError(t, err, "Failed to insert filtered test data row")
+}
+
+// insertPartitionRows inserts the seeded rows of the table keyed by tableKey (postgresPartitionOverrides in postgres_partition_test.go): row 1
+// under the seeded id, with the row's overrides on top.
+func insertPartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *testutils.TestConfig, tableKey string) {
+	t.Helper()
+	tableName := conf.TableName(tableKey)
+	rows := postgresPartitionOverrides(t, conf.Tables[tableKey].StreamSettings)
+	for i, overrides := range rows {
+		source, _ := postgresOverriddenRow(overrides)
+		source[postgresRowKey] = fmt.Sprint(postgresSeededKey(i))
+		query := postgresInsertQuery(tableName, source)
+		_, err := db.ExecContext(ctx, query)
+		require.NoErrorf(t, err, "failed to seed partition row %d into %s", i, tableName)
+	}
+	t.Logf("Seeded %d partition rows into %s", len(rows), tableName)
+}
+
+// postgresSeedColumn is one column of the rows the Postgres suites insert, with its SQL literal in standard row 1. A
+// row that differs from row 1 overrides only the columns it changes (postgresRow), the row the filter drops included
+// (postgresFilteredOverrides).
+type postgresSeedColumn struct {
+	name  string
+	value string
+}
+
+// postgresSeedColumns is the one place the source values of standard row 1 live, in INSERT column order. Its expected
+// values are ExpectedPostgresData.
+var postgresSeedColumns = []postgresSeedColumn{
+	{name: "col_cursor", value: "1"},
+	{name: "col_cursor_decimal", value: "1"},
+	{name: "col_bigint", value: "123456789012345"},
+	{name: "col_bigserial", value: "DEFAULT"},
+	{name: "col_bool", value: "TRUE"},
+	{name: "col_char", value: "'c'"},
+	{name: "col_character", value: "'charac_val'"},
+	{name: "col_character_varying", value: "'varchar_val'"},
+	{name: "col_date", value: "'2023-01-01'"},
+	{name: "col_decimal", value: "123.45"},
+	{name: "col_double_precision", value: "123.456789"},
+	{name: "col_float4", value: "123.45"},
+	{name: "col_int", value: "123"},
+	{name: "col_int2", value: "123"},
+	{name: "col_integer", value: "12345"},
+	{name: "col_interval", value: "'1 hour'"},
+	{name: "col_json", value: `'{"key": "value"}'`},
+	{name: "col_jsonb", value: `'{"key": "value"}'`},
+	{name: "col_name", value: "'test_name'"},
+	{name: "col_numeric", value: "123.45"},
+	{name: "col_real", value: "123.45"},
+	{name: "col_text", value: "'sample text'"},
+	{name: "col_toast", value: fmt.Sprintf("repeat('t', %d)", integration.ToastValueLength)},
+	{name: "col_timestamp", value: "'2023-01-01 12:00:00.573605'"},
+	{name: "col_timestamptz", value: "'2023-01-01 12:00:00.573605+00'"},
+	{name: "col_uuid", value: "'123e4567-e89b-12d3-a456-426614174000'"},
+	{name: "col_varbit", value: "B'101010'"},
+	{name: "col_xml", value: "'<tag>value</tag>'"},
+	{name: "col_point", value: "'(10.5,20.5)'::point"},
+	{name: "col_polygon", value: "'((0,0),(10,0),(10,10),(0,10),(0,0))'::polygon"},
+	{name: "col_circle", value: "'<(5,5),3.5>'::circle"},
+	{name: "col_numeric_wide", value: "12345678901234567890123456789012345678.12"},
+	{name: "col_numeric_rounded", value: "12345678"},
+	{name: "col_numeric_tiny", value: "0.00123"},
+	{name: "col_numeric_rounded_wide", value: "1234567890123456789012345678901234567800000"},
+	{name: "col_int2_edge", value: "-32768"},
+	{name: "col_int4_edge", value: "-2147483648"},
+	{name: "col_int8_edge", value: "-9223372036854775808"},
+	{name: "col_float8_max", value: "'1.7976931348623157e308'"},
+	{name: "col_float8_tiny", value: "'5e-324'"},
+	{name: "col_float8_negzero", value: "'-0'"},
+	{name: "col_float4_max", value: "'3.4028235e38'"},
+	{name: "col_numeric_38", value: "99999999999999999999999999999999999999"},
+	{name: "col_text_empty", value: "''"},
+	{name: "col_text_special", value: `E'line1\nline2\ttab \"q\" ''s'' \\ back 世界🎉'`},
+	{name: "col_text_long", value: "repeat('x', 100000)"},
+	{name: "col_date_edge", value: "'0001-01-01'"},
+	{name: "col_ts_edge", value: "'0001-01-01 00:00:00'"},
+	{name: "col_tstz_offset", value: "'2024-06-15 10:30:00+14:00'"},
+	{name: "col_jsonb_nested", value: `'{"a": [1, null, {"b": "c"}], "d": {"e": null}}'`},
+	{name: "col_json_nullable", value: "NULL"},
+	{name: "col_bool_null", value: "NULL"},
+	{name: "col_null_to_val", value: "NULL"},
+	{name: "col_val_to_null", value: "5"},
+	{name: "col_null_stay", value: "NULL"},
+	{name: "col_null_bigint", value: "NULL"},
+	{name: "col_null_numeric", value: "NULL"},
+	{name: "col_null_double", value: "NULL"},
+	{name: "col_null_text", value: "NULL"},
+	{name: "col_null_date", value: "NULL"},
+	{name: "col_null_ts", value: "NULL"},
+	{name: "col_null_uuid", value: "NULL"},
+	{name: "col_val_to_null_text", value: "'x'"},
+	{name: "col_val_to_null_ts", value: "'2023-01-01 00:00:00'"},
+	{name: "col_val_to_null_numeric", value: "2.5"},
+	{name: "col_float_nan", value: "'NaN'"},
+	{name: "col_float_inf", value: "'Infinity'"},
+	{name: "col_time", value: "'12:34:56.123456'"},
+	{name: "col_timetz", value: "'12:34:56.123456+05:30'"},
+	{name: "col_money", value: "'1234.56'"},
+	{name: "col_inet", value: "'192.168.1.5/24'"},
+	{name: "col_cidr", value: "'192.168.100.128/25'"},
+	{name: "col_macaddr", value: "'08:00:2b:01:02:03'"},
+	{name: "col_macaddr8", value: "'08:00:2b:01:02:03:04:05'"},
+	{name: "col_bit", value: "B'10101010'"},
+	{name: "col_box", value: "'((1,2),(3,4))'"},
+	{name: "col_line", value: "'{1,2,3}'"},
+	{name: "col_lseg", value: "'[(1,2),(3,4)]'"},
+	{name: "col_path", value: "'[(1,2),(3,4)]'"},
+	{name: "col_tsvector", value: "'a fat cat'"},
+	{name: "col_tsquery", value: "'fat & rat'"},
+	{name: "col_tsrange", value: "'[2023-01-01 00:00:00,2023-01-02 00:00:00)'"},
+	{name: "col_pg_lsn", value: "'16/B374D848'"},
+	{name: "col_enum", value: "'happy'"},
+	{name: "col_hstore", value: `'"a"=>"1", "b"=>"2"'`},
+	{name: "excludedColumn", value: "100"},
+}
+
+// postgresRow is row 1's SQL literal of every column, by column name, with overrides on top.
+func postgresRow(overrides map[string]string) map[string]string {
+	row := make(map[string]string, len(postgresSeedColumns))
+	for _, column := range postgresSeedColumns {
+		row[column.name] = column.value
+	}
+	maps.Copy(row, overrides)
+	return row
+}
+
+// postgresOverride is one column of a row that differs from row 1, on both sides: the SQL literal the source is given
+// and the value the destination returns for it. A nil expected value leaves the column unchecked.
+type postgresOverride struct {
+	sql      string
+	expected any
+}
+
+// postgresOverriddenRow is row 1 with overrides on top, on both sides: the source row (postgresRow) and the expected
+// row (ExpectedPostgresData). Row 1 is the one base; a row that differs from it names only the columns it changes.
+// overrides is only read.
+func postgresOverriddenRow(overrides map[string]postgresOverride) (source map[string]string, expected map[string]any) {
+	source = postgresRow(nil)
+	expected = maps.Clone(ExpectedPostgresData)
+	for column, override := range overrides {
+		source[column] = override.sql
+		if override.expected == nil {
+			delete(expected, column)
+			continue
+		}
+		expected[column] = override.expected
+	}
+	return source, expected
+}
+
+// postgresFilteredOverrides are the columns the row the filter drops overrides on row 1: its cursors, and the columns a
+// filter of the Postgres suites reads (col_double_precision and col_timestamp for the default filter, col_decimal for
+// the decimal suite, col_integer, col_bool and col_char for the filter suite). Every other column keeps row 1's value.
+// The decimal and the double are not checked in the destination, because the seeded and the inserted filtered row
+// hold different values there (insertCDCRows) and share one expected row (ExpectedFilteredData).
+var postgresFilteredOverrides = map[string]postgresOverride{
+	"col_cursor":           {sql: "-1"},
+	"col_cursor_decimal":   {sql: "-1"},
+	"col_integer":          {sql: "0", expected: int32(0)},
+	"col_decimal":          {sql: "500234.123"},
+	"col_double_precision": {sql: "500234.123"},
+	"col_timestamp":        {sql: "'2021-06-15 10:00:00'", expected: arrow.Timestamp(time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC).UnixMicro())},
+	"col_bool":             {sql: "FALSE", expected: false},
+	"col_char":             {sql: "'x'", expected: "x"},
+}
+
+// postgresInsertQuery is the INSERT of one row: every column of postgresSeedColumns with its literal in row, in the
+// list's order.
+func postgresInsertQuery(tableName string, row map[string]string) string {
+	names := make([]string, 0, len(postgresSeedColumns))
+	values := make([]string, 0, len(postgresSeedColumns))
+	for _, column := range postgresSeedColumns {
+		names = append(names, column.name)
+		values = append(values, row[column.name])
+	}
+	return fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", tableName, strings.Join(names, ", "), strings.Join(values, ", "))
 }
 
 // postgresRowKey is the column the expected rows are keyed by: the identity every row gets, numbered from 1 again
@@ -748,31 +845,11 @@ var ExpectedPostgresData = map[string]interface{}{
 }
 
 // ExpectedFilteredData is what the add and insert filtered rows share, for the decimal filter suites that keep
-// them; it leaves out the decimal, double and float columns, where the two rows differ.
-var ExpectedFilteredData = map[string]interface{}{
-	"col_bigint":            int64(111111111111111),
-	"col_bool":              false,
-	"col_char":              "x",
-	"col_character":         "filtered  ",
-	"col_character_varying": "filtered_val",
-	"col_date":              arrow.Timestamp(time.Date(2021, 6, 15, 0, 0, 0, 0, time.UTC).UnixNano() / int64(time.Microsecond)),
-	"col_int":               int32(0),
-	"col_int2":              int32(0),
-	"col_integer":           int32(0),
-	"col_interval":          "00:00:00",
-	"col_json":              `{"filtered": true}`,
-	"col_jsonb":             `{"filtered": true}`,
-	"col_name":              "filtered_name",
-	"col_text":              "filtered text",
-	"col_timestamp":         arrow.Timestamp(time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC).UnixNano() / int64(time.Microsecond)),
-	"col_timestamptz":       arrow.Timestamp(time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC).UnixNano() / int64(time.Microsecond)),
-	"col_uuid":              "00000000-0000-0000-0000-000000000000",
-	"col_varbit":            "000000",
-	"col_xml":               "<filtered>value</filtered>",
-	"col_point":             "(0,0)",
-	"col_polygon":           "((0,0),(0,0),(0,0),(0,0),(0,0))",
-	"col_circle":            "<(0,0),0>",
-}
+// them: row 1's expected values with the filtered row's overrides on top (postgresFilteredOverrides).
+var ExpectedFilteredData = func() map[string]any {
+	_, expected := postgresOverriddenRow(postgresFilteredOverrides)
+	return expected
+}()
 
 var ExpectedUpdatedData = map[string]interface{}{
 	"col_bigint":               int64(123456789012340),

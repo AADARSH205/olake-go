@@ -123,6 +123,26 @@ func TestUpdateSelectedStreamsWritesEachStreamsNormalization(t *testing.T) {
 	}
 }
 
+func TestUpdateSelectedStreamsWritesAStreamsTextFilter(t *testing.T) {
+	cfg := twoStreamCatalog(t, "ns")
+	textFilter := `age > 18 and status = "active"`
+	settings := StreamSettings{TextFilter: textFilter}
+	selections := []StreamSelection{
+		{Name: "t_a", StreamSettings: settings},
+		{Name: "t_b"},
+	}
+	if err := UpdateSelectedStreams(cfg, "ns", selections); err != nil {
+		t.Fatal(err)
+	}
+	got := selectedByName(t, cfg, "ns")
+	if got["t_a"]["filter"] != textFilter {
+		t.Errorf("t_a filter = %v, want %q", got["t_a"]["filter"], textFilter)
+	}
+	if _, set := got["t_b"]["filter"]; set {
+		t.Errorf("t_b sets no text filter, so its entry must have no filter field, got %v", got["t_b"]["filter"])
+	}
+}
+
 func TestUpdateSelectedStreamsDropsTheStreamsNotRequested(t *testing.T) {
 	cfg := twoStreamCatalog(t, "ns")
 	if err := UpdateSelectedStreams(cfg, "ns", []StreamSelection{{Name: "t_b"}}); err != nil {

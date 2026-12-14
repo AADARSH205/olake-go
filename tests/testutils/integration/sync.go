@@ -97,10 +97,21 @@ func (th *TestHandler) TestCommonSync(t *testing.T, runs []SyncRun) {
 func (th *TestHandler) IcebergFullLoadAndSync(ctx context.Context, t *testing.T, run SyncRun) error {
 	t.Logf("Starting Iceberg Full load + %s tests", run.Mode)
 
+	// a run without identifier fields syncs against its own destination config; IcebergWriter, which this runs
+	// inside, puts the earlier one back after the run
+	if run.NoIdentifierFields {
+		th.icebergDestination = icebergNoIdentifierDestinationFile
+	}
+
 	testutils.DropIcebergTables(t, th.TableNames(), th.DestinationDB)
 	th.runSyncCases(ctx, t, "iceberg", run.SeedOp, run.Mode, run.Mode == "incremental" && !run.KeepIcebergTables, run.Iceberg)
 
 	t.Logf("Iceberg Full load + %s tests completed successfully", run.Mode)
+
+	// only after a scenario that passed, and not when the test data is kept: the check drops a table
+	if run.ClearDestination && !t.Failed() && !testutils.KeepTestData() {
+		th.verifyClearDestination(ctx, t, "iceberg")
+	}
 
 	if testutils.KeepTestData() {
 		t.Logf("keeping %s source data (%s) is set", th.Driver, testutils.KeepTestDataEnvVar)
@@ -122,5 +133,10 @@ func (th *TestHandler) ParquetFullLoadAndSync(ctx context.Context, t *testing.T,
 	th.runSyncCases(ctx, t, "parquet", run.SeedOp, run.Mode, true, run.Parquet)
 
 	t.Logf("Parquet Full load + %s tests completed successfully", run.Mode)
+
+	// only after a scenario that passed, and not when the test data is kept: the check deletes a table's files
+	if run.ClearDestination && !t.Failed() && !testutils.KeepTestData() {
+		th.verifyClearDestination(ctx, t, "parquet")
+	}
 	return nil
 }

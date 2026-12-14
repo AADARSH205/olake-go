@@ -30,6 +30,31 @@ func requireExpectations(t *testing.T, datatypeSchema, defaultCDCColumnsSchema m
 	}
 }
 
+// requireRowsDeleted fails unless every row of deleted is gone from the Iceberg table: no row with one of their keys
+// is left with an op type other than "d". A delete that never reached the destination (for example one a filter
+// dropped) leaves the row there with its last op type, and fails here.
+func requireRowsDeleted(ctx context.Context, t *testing.T, spark sql.SparkSession, fullTableName string, deleted RowExpectation) {
+	t.Helper()
+	require.NotEmpty(t, deleted.KeyColumn, "the table has no RowKey, so its deleted rows cannot be looked up")
+	keys := make([]string, 0, len(deleted.Expected))
+	for key := range deleted.Expected {
+		text := testutils.KeyString(key)
+		escaped := strings.ReplaceAll(text, "'", "''")
+		keys = append(keys, "'"+escaped+"'")
+	}
+	keyList := strings.Join(keys, ", ")
+	query := fmt.Sprintf("SELECT COUNT(*) AS live FROM %s WHERE CAST(`%s` AS STRING) IN (%s) AND _op_type != 'd'", fullTableName, deleted.KeyColumn, keyList)
+	t.Logf("Executing query: %s", query)
+
+	countFrame, err := spark.Sql(ctx, query)
+	require.NoError(t, err, "failed to count the rows left of the deleted keys %s", keyList)
+	countRows, err := countFrame.Collect(ctx)
+	require.NoError(t, err, "failed to read the count of the rows left of the deleted keys %s", keyList)
+	require.Len(t, countRows, 1, "the count query must return one row")
+	live := fmt.Sprint(countRows[0].Value("live"))
+	require.Equal(t, "0", live, "the delete did not reach the table: %s row(s) with %s in (%s) are still there", live, deleted.KeyColumn, keyList)
+}
+
 // TODO: Refactor parsing logic into a reusable utility functions
 // verifyIcebergSync verifies that data was correctly synchronized to Iceberg.
 //
@@ -113,6 +138,10 @@ func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema
 			require.NotEmpty(t, deletedID, "Delete verification failed: _olake_id should not be empty")
 		}
 		t.Logf("Delete verification passed: found %d row(s) for _op_type = 'd'", len(selectRows))
+		// a delete step that names the rows it deleted: none of them may be left in the table
+		if len(rows.Expected) > 0 {
+			requireRowsDeleted(ctx, t, spark, fullTableName, rows)
+		}
 		// the rows left in the table still sit in the partitions of their values
 		if partitionRegex != "" {
 			_, describeRows := testutils.DescribeSchema(ctx, t, spark, fullTableName)

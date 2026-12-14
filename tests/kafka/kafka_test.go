@@ -101,8 +101,10 @@ func kafkaJSONSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *inte
 func kafkaJSONUpsertConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := kafkaJSONBaseConfig(t, opts...)
 	setKafkaSingleRowKey(cfg.Tables[kafkaDefaultTableKey], map[testutils.Operation]map[string]interface{}{
-		"upsert_add":           ExpectedKafkaJSONData,
-		"upsert_update":        ExpectedKafkaUpdatedJSONData,
+		"upsert_add":    ExpectedKafkaJSONData,
+		"upsert_update": ExpectedKafkaUpdatedJSONData,
+		// the row the tombstone deletes: the updated row, which must be gone from the Iceberg table after it
+		"upsert_tombstone":     ExpectedKafkaUpdatedJSONData,
 		"upsert_column_add":    ExpectedKafkaJSONData,
 		"upsert_column_update": ExpectedKafkaUpdatedJSONData,
 	})
@@ -184,6 +186,8 @@ func kafkaAvroUpsertConfig(t *testing.T, opts ...testutils.TestConfigOption) *in
 	setKafkaSingleRowKey(cfg.Tables[kafkaDefaultTableKey], map[testutils.Operation]map[string]interface{}{
 		"upsert_add":    ExpectedKafkaAvroData,
 		"upsert_update": ExpectedKafkaUpdatedAvroData,
+		// the row the tombstone deletes: the updated row, which must be gone from the Iceberg table after it
+		"upsert_tombstone": ExpectedKafkaUpdatedAvroData,
 	})
 	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationAvroSchema
 	cfg.Tables[kafkaDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedKafkaToDestinationAvroSchema

@@ -199,6 +199,38 @@ func TestPostgresDecimalSync(t *testing.T) {
 	}
 }
 
+// TestPostgresPartitionSync syncs one table per partition case (t1 to t4) through the common sync, and checks every
+// table's rows and partitions in Iceberg and Parquet: each partition field has at least one row in a partition of its
+// own, and the update moves every seeded row to another partition (see postgres_partition_test.go).
+func TestPostgresPartitionSync(t *testing.T) {
+	t.Parallel()
+	cfg := postgresPartitionConfig(t)
+	cfg.TestCommonSync(t, []integration.SyncRun{
+		// ClearDestination: after the last CDC step of each scenario, clear-destination clears one of the four tables
+		// and must leave the other three and their state alone (integration/clear.go)
+		{Mode: "cdc", SeedOp: "partition_add", Iceberg: postgresPartitionCDCSteps(cfg), Parquet: postgresPartitionCDCSteps(cfg), ClearDestination: true},
+		{Mode: "incremental", SeedOp: "partition_add", Iceberg: postgresPartitionIncrementalSteps(cfg), Parquet: postgresPartitionIncrementalSteps(cfg)},
+	})
+	if !testutils.KeepTestData() {
+		cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
+	}
+}
+
+// TestPostgresFilterSync syncs one table per filter case (postgresFilterCases, structured and text filters) through
+// the CDC steps, and checks that every table holds exactly the rows its filter keeps after each step (see
+// postgres_filter_test.go).
+func TestPostgresFilterSync(t *testing.T) {
+	t.Parallel()
+	cfg := postgresFilterConfig(t)
+	cfg.TestCommonSync(t, []integration.SyncRun{
+		// CDC only, and the arrow writer alone
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), ArrowOnly: true, Parquet: cfg.CDCSteps()},
+	})
+	if !testutils.KeepTestData() {
+		cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
+	}
+}
+
 func TestPostgres2PC(t *testing.T) {
 	t.Parallel()
 	cfg := postgresBaseConfig(t)

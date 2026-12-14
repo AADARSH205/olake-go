@@ -93,6 +93,24 @@ func TestMongodbSync(t *testing.T) {
 	})
 }
 
+// TestMongodbFilterSync syncs one table per filter case (mongodbFilterCases, structured and text filters) through
+// the CDC steps, and checks that every table holds exactly the rows its filter keeps after each step (see
+// mongodb_filter_test.go).
+func TestMongodbFilterSync(t *testing.T) {
+	t.Parallel()
+	cfg := mongodbFilterConfig(t)
+	cfg.TestCommonSync(t, []integration.SyncRun{
+		// CDC only, and the arrow writer alone: the incremental run and the legacy writer take the same filter code
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), ArrowOnly: true, Parquet: cfg.CDCSteps()},
+		// the CDC steps once more, on Iceberg tables that have no identifier field (primary key), as a Unity Catalog
+		// destination's have: the update step adds a field, so the schema evolves on such tables
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), NoIdentifierFields: true},
+	})
+	if !testutils.KeepTestData() {
+		cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
+	}
+}
+
 func TestMongodb2PC(t *testing.T) {
 	t.Parallel()
 	cfg := mongodbBaseConfig(t)

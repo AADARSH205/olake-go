@@ -897,3 +897,61 @@ func TestConfiguredStream_ResolveUpsertOp(t *testing.T) {
 		})
 	}
 }
+
+// TestConfiguredStream_GetFilterConfig tests which filter a stream reports when it carries a structured filter
+// (filter_config): it is used only with normalization on, and it wins over a legacy text filter.
+func TestConfiguredStream_GetFilterConfig(t *testing.T) {
+	conditions := []FilterCondition{{Column: "age", Operator: ">", Value: float64(18)}, {Column: "status", Operator: "=", Value: "active"}}
+	legacyConditions := []FilterCondition{{Column: "id", Operator: "=", Value: "7"}}
+	tests := []struct {
+		name           string
+		metadata       StreamMetadata
+		expected       FilterConfig
+		expectedLegacy bool
+	}{
+		{
+			name:     "normalization on: the structured filter, its logical operator in lower case",
+			metadata: StreamMetadata{Normalization: new(true), FilterConfig: &FilterConfig{LogicalOperator: "And", Conditions: conditions}},
+			expected: FilterConfig{LogicalOperator: "and", Conditions: conditions},
+		},
+		{
+			name:     "normalization on: the structured filter wins over the legacy text",
+			metadata: StreamMetadata{Normalization: new(true), Filter: "id = 7", FilterConfig: &FilterConfig{LogicalOperator: "Or", Conditions: conditions}},
+			expected: FilterConfig{LogicalOperator: "or", Conditions: conditions},
+		},
+		{
+			name:           "normalization off: the structured filter is ignored",
+			metadata:       StreamMetadata{Normalization: new(false), FilterConfig: &FilterConfig{LogicalOperator: "And", Conditions: conditions}},
+			expected:       FilterConfig{},
+			expectedLegacy: true,
+		},
+		{
+			name:           "normalization off: the legacy text is still used",
+			metadata:       StreamMetadata{Normalization: new(false), Filter: "id = 7", FilterConfig: &FilterConfig{LogicalOperator: "And", Conditions: conditions}},
+			expected:       FilterConfig{Conditions: legacyConditions},
+			expectedLegacy: true,
+		},
+		{
+			name:           "normalization on: a structured filter with no condition falls back to the legacy text",
+			metadata:       StreamMetadata{Normalization: new(true), Filter: "id = 7", FilterConfig: &FilterConfig{LogicalOperator: "And"}},
+			expected:       FilterConfig{Conditions: legacyConditions},
+			expectedLegacy: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			metadata := tc.metadata
+			stream := &ConfiguredStream{Stream: &Stream{Name: "users", Namespace: "db"}, StreamMetadata: metadata}
+
+			filter, isLegacy, err := stream.GetFilter()
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, filter)
+			assert.Equal(t, tc.expectedLegacy, isLegacy)
+			// GetFilter works on a copy: the stream's own filter keeps the operator as it was written
+			if metadata.FilterConfig != nil {
+				assert.Equal(t, tc.metadata.FilterConfig.LogicalOperator, stream.StreamMetadata.FilterConfig.LogicalOperator)
+			}
+		})
+	}
+}

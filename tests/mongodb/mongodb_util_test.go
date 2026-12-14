@@ -265,7 +265,9 @@ func seedColumnTypes() map[string][]string {
 // insertCDCDocument inserts the document the CDC insert case syncs, with varcharName in name_varchar.
 func insertCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
 	t.Helper()
-	_, err := collection.InsertOne(ctx, mongodbDocument(6, bson.M{"name_varchar": varcharName, "excludedColumn": 101}))
+	overrides := bson.M{"name_varchar": varcharName, "excludedColumn": 101, "id_val_to_null_double": int32(2)}
+	document := mongodbDocument(6, overrides)
+	_, err := collection.InsertOne(ctx, document)
 	require.NoError(t, err, "Failed to insert document")
 }
 
@@ -273,14 +275,8 @@ func insertCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Coll
 // into the destination: the standard document with a timestamp before the filter's bound.
 func insertFilteredCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
 	t.Helper()
-	_, err := collection.InsertOne(ctx, mongodbDocument(999, bson.M{
-		"id_cursor":      -1,
-		"id_bigint":      int64(111111111111111),
-		"id_int":         int32(0),
-		"id_timestamp":   time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC),
-		"id_double":      float64(50.123),
-		"excludedColumn": 200,
-	}))
+	document, _ := mongodbOverriddenDocument(999, mongodbFilteredInsertOverrides)
+	_, err := collection.InsertOne(ctx, document)
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
@@ -336,7 +332,9 @@ func updateCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Coll
 func insertTestData(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
 	t.Helper()
 	for i := 1; i <= 5; i++ {
-		_, err := collection.InsertOne(ctx, mongodbDocument(i, bson.M{"name_varchar": varcharName}))
+		overrides := bson.M{"name_varchar": varcharName}
+		document := mongodbDocument(i, overrides)
+		_, err := collection.InsertOne(ctx, document)
 		require.NoError(t, err, "Failed to insert test data row %d", i)
 	}
 }
@@ -345,14 +343,17 @@ func insertTestData(ctx context.Context, t *testing.T, collection *mongo.Collect
 // the standard document with a timestamp before the filter's bound and a double above it.
 func insertFilteredSeedDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
 	t.Helper()
-	_, err := collection.InsertOne(ctx, mongodbDocument(999, bson.M{
+	overrides := bson.M{
 		"id_cursor":      -1,
+		"name_varchar":   "filtered_val",
 		"id_bigint":      int64(111111111111111),
 		"id_int":         int32(0),
 		"id_timestamp":   time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC),
 		"id_double":      float64(500234.123),
 		"excludedColumn": 200,
-	}))
+	}
+	document := mongodbDocument(999, overrides)
+	_, err := collection.InsertOne(ctx, document)
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
@@ -367,6 +368,47 @@ func mongodbDocument(id int, overrides bson.M) bson.M {
 	return document
 }
 
+// mongodbOverride is one field of a document that differs from the standard document, on both sides: the value the
+// source document holds and the value the destination returns for it. A nil expected value leaves the field
+// unchecked.
+type mongodbOverride struct {
+	source   any
+	expected any
+}
+
+// mongodbOverriddenDocument is the standard document id with overrides on top, on both sides: the source document
+// (mongodbDocument) and the expected row (ExpectedMongoData). The standard document is the one base; a document that
+// differs from it names only the fields it changes. overrides is only read.
+func mongodbOverriddenDocument(id int, overrides map[string]mongodbOverride) (document bson.M, expected map[string]any) {
+	document = mongodbDocument(id, nil)
+	expected = maps.Clone(ExpectedMongoData)
+	for field, override := range overrides {
+		document[field] = override.source
+		if override.expected == nil {
+			delete(expected, field)
+			continue
+		}
+		expected[field] = override.expected
+	}
+	return document, expected
+}
+
+// mongodbFilteredInsertOverrides are the fields the filtered document of the insert step (document 999 of "insert")
+// overrides on the standard document, with the value the destination returns for each: a cursor below every other,
+// the fields a filter of the MongoDB suites reads, and the excluded column. Its timestamp is before the default
+// filter's bound and its double under it, so the timestamp condition alone drops the document. The values are named
+// on both sides because a table with a text filter holds this document after the CDC insert step
+// (mongodbFilterTables).
+var mongodbFilteredInsertOverrides = map[string]mongodbOverride{
+	"id_cursor":      {source: -1},
+	"name_varchar":   {source: "filtered_val", expected: "filtered_val"},
+	"id_bigint":      {source: int64(111111111111111), expected: int64(111111111111111)},
+	"id_int":         {source: int32(0), expected: int32(0)},
+	"id_timestamp":   {source: time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC), expected: arrow.Timestamp(time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC).UnixMicro())},
+	"id_double":      {source: float64(50.123), expected: float64(50.123)},
+	"excludedColumn": {source: 200},
+}
+
 // mongodbRowKey is the field the expected rows are keyed by: the id every seeded and inserted document is
 // written with. It is not _id, which MongoDB generates at insert.
 const mongodbRowKey = "id"
@@ -375,9 +417,13 @@ const mongodbRowKey = "id"
 // 1..5, "insert" adds document 6, and "update" rewrites document 1.
 func setMongoExpectedRows(spec *testutils.TableSpec) {
 	spec.RowKey = mongodbRowKey
+	// document 6 writes id_val_to_null_double as an int32 (insertCDCDocument); the destination holds it as a double
+	insertedRows := testutils.RowsOf(ExpectedMongoData, []any{6})
+	insertedRows[6]["id_val_to_null_double"] = float64(2)
+
 	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
 		"add":        testutils.RowsOf(ExpectedMongoData, testutils.Keys(1, 5)),
-		"insert":     testutils.RowsOf(ExpectedMongoData, []any{6}),
+		"insert":     insertedRows,
 		"update":     testutils.RowsOf(ExpectedUpdatedData, []any{1}),
 		"cdc_update": testutils.RowsOf(ExpectedUpdatedData, []any{1}),
 	}
@@ -388,9 +434,13 @@ func setMongoExpectedRows(spec *testutils.TableSpec) {
 // recovery writes. The recovery sync itself writes no new document. The 2PC suite runs no update.
 func setMongo2PCExpectedRows(spec *testutils.TableSpec) {
 	spec.RowKey = mongodbRowKey
+	// document 6 writes id_val_to_null_double as an int32 (insertCDCDocument); the destination holds it as a double
+	insertedRows := testutils.RowsOf(ExpectedMongoData, []any{6})
+	insertedRows[6]["id_val_to_null_double"] = float64(2)
+
 	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
 		"add":           testutils.RowsOf(ExpectedMongoData, testutils.Keys(1, 5)),
-		"insert":        testutils.RowsOf(ExpectedMongoData, []any{6}),
+		"insert":        insertedRows,
 		"post_recovery": testutils.RowsOf(ExpectedMongoData, []any{7}),
 	}
 }

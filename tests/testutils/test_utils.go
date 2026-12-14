@@ -397,6 +397,26 @@ func (c *TestConfig) isolateSuiteConfigs() error {
 		return fmt.Errorf("failed to derive the arrow destination config of driver %q suite %q: %s", c.Driver, c.Suite, err)
 	}
 
+	// the base config with the arrow writer and no_identifier_fields on: its Iceberg tables get no identifier field
+	// (primary key), as a Unity Catalog destination's do. Only a run that asks for it uses this file
+	// (integration.SyncRun).
+	disableIdentifierFields := func(destinationConf map[string]interface{}) error {
+		writer, ok := destinationConf["writer"].(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("no writer object in iceberg_s3_destination.json")
+		}
+		writer["arrow_writes"] = true
+		writer["no_identifier_fields"] = true
+
+		return nil
+	}
+	baseFile := c.GetFilePath("iceberg_s3_destination.json")
+	noIdentifierFile := c.GetFilePath("iceberg_s3_destination_arrow_no_identifier.json")
+	err = CopyJSONWithEdit(baseFile, noIdentifierFile, disableIdentifierFields)
+	if err != nil {
+		return fmt.Errorf("failed to derive the no identifier fields destination config of driver %q suite %q: %s", c.Driver, c.Suite, err)
+	}
+
 	if err := c.getOrRenderConfig("source.template.json", "source.json"); err != nil {
 		return fmt.Errorf("failed to isolate the source config of driver %q for suite %q: %s", c.Driver, c.Suite, err)
 	}
@@ -618,7 +638,11 @@ type StreamSettings struct {
 	IcebergPartitionRegex string
 	ParquetPartitionRegex string
 	FilterConfig          string
-	ExcludedColumns       []string
+	// TextFilter is the stream's text filter (the catalog's "filter" field), such as `age > 18 and
+	// status = "active"`. A sync uses it only when the stream has no FilterConfig. It is pushed down to the source in
+	// the full load and is not applied in the destination, so rows the CDC or incremental sync reads are not filtered.
+	TextFilter      string
+	ExcludedColumns []string
 	// CursorField is the cursor_field an incremental sync of the stream sets, "primary:fallback"
 	// when it has a fallback. UpdateSelectedStreams does not write it: the incremental cases do.
 	CursorField string
@@ -689,6 +713,9 @@ func UpdateSelectedStreams(config *TestConfig, namespace string, selections []St
 			stream["normalization"] = selection.NormalizationEnabled()
 			stream["partition_regex"] = selection.PartitionRegex
 			stream["filter_config"] = filter
+			if selection.TextFilter != "" {
+				stream["filter"] = selection.TextFilter
+			}
 			excluded := make(map[string]bool, len(selection.ExcludedColumns))
 			for _, column := range selection.ExcludedColumns {
 				if column != "" {

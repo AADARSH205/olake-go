@@ -16,8 +16,11 @@ import (
 const (
 	icebergDestinationFile      = "iceberg_s3_destination.json"
 	icebergArrowDestinationFile = "iceberg_s3_destination_arrow.json"
-	parquetS3DestinationFile    = "parquet_s3_destination.json"
-	parquetAzureDestinationFile = "parquet_azure_destination.json"
+	// icebergNoIdentifierDestinationFile is the base config with arrow_writes and no_identifier_fields on (see
+	// testutils.TestConfig.isolateSuiteConfigs): the arrow writer, and tables without an identifier field.
+	icebergNoIdentifierDestinationFile = "iceberg_s3_destination_arrow_no_identifier.json"
+	parquetS3DestinationFile           = "parquet_s3_destination.json"
+	parquetAzureDestinationFile        = "parquet_azure_destination.json"
 )
 
 type TestHandler struct {

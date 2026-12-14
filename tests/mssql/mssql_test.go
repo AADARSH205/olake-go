@@ -91,8 +91,8 @@ func TestMSSQLSync(t *testing.T) {
 	})
 }
 
-// TestMSSQLDecimalSync partitions and filters on DECIMAL(18,2) and MONEY columns. The filter cases use the
-// decimal cursor; the 19 digit MONEY filter value is a string.
+// TestMSSQLDecimalSync partitions and filters on DECIMAL(18,2) and MONEY columns, and filters on a BIT column. The
+// decimal filter cases use the decimal cursor; the 19 digit MONEY filter value is a string.
 func TestMSSQLDecimalSync(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
@@ -151,6 +151,30 @@ func TestMSSQLDecimalSync(t *testing.T) {
                             "column": "col_money",
                             "operator": "=",
                             "value": "922337203685477.5807"
+                        }
+                    ]
+                }`
+			},
+		},
+		{
+			// a filter on a BIT column: MSSQL is the one driver whose SQL pushdown writes a boolean as 0 or 1
+			// (pkg/jdbc SQLFilter). The bit keeps the updated row 1 (col_bit false); the decimal keeps rows 1..5 and 7;
+			// the filtered rows 6 and 8 (col_bit true, col_decimal 239835.89) fail both
+			name:    "filter_bit",
+			setRows: setMSSQLExpectedRows,
+			configure: func(cfg *integration.TestHandler) {
+				cfg.Tables[mssqlDefaultTableKey].FilterConfig = `{
+                    "logical_operator": "Or",
+                    "conditions": [
+                        {
+                            "column": "col_bit",
+                            "operator": "=",
+                            "value": false
+                        },
+                        {
+                            "column": "col_decimal",
+                            "operator": "<",
+                            "value": 239834.89
                         }
                     ]
                 }`

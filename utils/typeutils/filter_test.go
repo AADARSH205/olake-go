@@ -1758,3 +1758,34 @@ func TestFilterRecords(t *testing.T) {
 		})
 	}
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Test: a filter value that cannot be read as the column's type
+// ─────────────────────────────────────────────────────────────────────────────
+
+func TestFilterRecords_UnparsableFilterValue(t *testing.T) {
+	ctx := context.Background()
+	records := []types.RawRecord{
+		makeRecord(map[string]any{"id": int64(1)}),
+	}
+	filter := types.FilterConfig{
+		LogicalOperator: "AND",
+		Conditions: []types.FilterCondition{
+			{Column: "id", Operator: "=", Value: "not a number"},
+		},
+	}
+
+	t.Run("iceberg schema", func(t *testing.T) {
+		schema := makeIcebergSchema(map[string]string{"id": "long"})
+		_, err := FilterRecords(ctx, records, filter, false, schema, utils.Reformat, false)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to parse filter value for column [id]")
+	})
+
+	t.Run("parquet schema", func(t *testing.T) {
+		schema := makeParquetSchema(map[string]types.DataType{"id": types.Int64})
+		_, err := FilterRecords(ctx, records, filter, false, schema, utils.Reformat, false)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to parse filter value for column [id]")
+	})
+}

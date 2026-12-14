@@ -348,8 +348,6 @@ func (i *Iceberg) FlattenAndCleanData(ctx context.Context, records []types.RawRe
 				return fmt.Errorf("failed to flatten record, iceberg writer: %w", err)
 			}
 			records[idx].Data = flattenRecord
-			// FAULT-INJECTION: remove one column (update rows of wide tables only).
-			typeutils.FaultDropColumnOnUpdate(records[idx].Data, record.OlakeColumns[constants.OpType])
 			maps.Copy(records[idx].Data, record.OlakeColumns)
 			// if schema difference is not detected, detect schema difference
 			if !diffThreadSchema.Load() {

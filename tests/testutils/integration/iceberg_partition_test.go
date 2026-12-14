@@ -89,6 +89,23 @@ func TestExtractPartitionFieldsFromRows(t *testing.T) {
 	}
 }
 
+func TestParseExpectedPartitionFields(t *testing.T) {
+	for regex, want := range map[string][]partitionField{
+		"/{id,identity}/{ts,day}":       {{"id", "identity"}, {"ts", "day"}},
+		"/{now(),day}":                  {{"_olake_timestamp", "day"}},
+		"/{id,identity}/{now(),hour}":   {{"id", "identity"}, {"_olake_timestamp", "hour"}},
+		"/{'now()',year}":               {{"_olake_timestamp", "year"}},
+		"/{ now() , month }":            {{"_olake_timestamp", "month"}},
+		"/{col_now,identity}/{ts,year}": {{"col_now", "identity"}, {"ts", "year"}},
+		// known bug: the Java writer creates identity for void, so that is the spec expected today
+		"/{id,identity}/{flag,void}": {{"id", "identity"}, {"flag", "identity"}},
+	} {
+		if got := parseExpectedPartitionFields(t, regex); !slices.Equal(got, want) {
+			t.Errorf("parseExpectedPartitionFields(%q) = %v, want %v", regex, got, want)
+		}
+	}
+}
+
 func TestParseSparkPartitionField(t *testing.T) {
 	for entry, want := range map[string]partitionField{
 		"id":                {"id", "identity"},
@@ -126,6 +143,7 @@ func TestPartitionTransformSQL(t *testing.T) {
 		{Column: "c", Transform: "month"}:        "olake_iceberg.system.months(`c`)",
 		{Column: "c", Transform: "day"}:          "olake_iceberg.system.days(`c`)",
 		{Column: "c", Transform: "hour"}:         "olake_iceberg.system.hours(`c`)",
+		{Column: "c", Transform: "void"}:         "NULL",
 	}
 	for field, want := range cases {
 		if got := partitionTransformSQL(t, field); got != want {

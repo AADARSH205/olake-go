@@ -249,6 +249,16 @@ func SyncArgs(cfg *TestConfig, useState bool, destinationFile string, flags ...s
 	return append(args, flags...)
 }
 
+// ClearDestinationArgs builds the `olake clear-destination ...` argument vector run against the driver image: it
+// clears the streams cfg's working catalog selects from the destination of destinationFile, and their state in
+// state.json. The command connects to no source, so it takes no source config.
+func ClearDestinationArgs(cfg *TestConfig, destinationFile string) []string {
+	args := []string{"clear-destination", "--destination", ContainerPath(destinationFile)}
+	args = append(args, cfg.CatalogArgs()...)
+	args = append(args, "--state", ContainerPath("state.json"))
+	return args
+}
+
 // DiscoverArgs builds the `olake discover ...` argument vector run against the driver image.
 func DiscoverArgs(flags ...string) []string {
 	return append([]string{"discover", "--config", ContainerPath("source.json")}, flags...)

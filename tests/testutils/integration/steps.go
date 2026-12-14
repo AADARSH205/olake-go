@@ -38,7 +38,12 @@ type SyncRun struct {
 	Iceberg           []SyncStep
 	ArrowOnly         bool
 	KeepIcebergTables bool
-	Parquet           []SyncStep
+	// NoIdentifierFields is false for every run that does not set it, so its tables keep their identifier field.
+	NoIdentifierFields bool
+	// ClearDestination runs the clear-destination check after the last step of each of the run's scenarios (see
+	// clear.go). It adds no sync: it clears what the scenario's syncs left in the destination.
+	ClearDestination bool
+	Parquet          []SyncStep
 }
 
 // icebergWriter is an Iceberg writer a run's Iceberg steps go through.
@@ -47,9 +52,13 @@ type icebergWriter struct {
 	useArrow bool
 }
 
-// icebergWriters are the writers run's Iceberg steps go through: the legacy and the arrow writer, or the arrow
-// writer alone when the run is ArrowOnly.
+// icebergWriters are the writers run's Iceberg steps go through: the legacy and the arrow writer, the arrow writer
+// alone when the run is ArrowOnly, or the arrow writer on tables without an identifier field when the run is
+// NoIdentifierFields. One writer is enough there: both writers create and evolve a table through the same code.
 func (run SyncRun) icebergWriters() []icebergWriter {
+	if run.NoIdentifierFields {
+		return []icebergWriter{{"Arrow, no identifier fields", true}}
+	}
 	if run.ArrowOnly {
 		return []icebergWriter{{"Arrow", true}}
 	}
@@ -164,7 +173,8 @@ func (th *TestHandler) UpsertSteps(insertOpSymbol, updateOp string, tombstone bo
 			Operation: "upsert_tombstone",
 			UseState:  true,
 			OpSymbol:  "d",
-			Expected:  nil,
+			// the row the tombstone deletes, when the suite names it: the Iceberg verify requires it gone
+			Expected: th.ExpectedRowsForOperation("upsert_tombstone"),
 		})
 	}
 	return steps

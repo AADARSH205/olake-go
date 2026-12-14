@@ -51,6 +51,21 @@ func ListParquetObjects(ctx context.Context, client *minio.Client, parquetDB, ta
 	return objects, nil
 }
 
+// ListParquetTableObjects lists every object under a table's folder in MinIO: its data files, its metadata.json and
+// what is staged under _olake_2pc. A table that was cleared has none.
+func ListParquetTableObjects(ctx context.Context, client *minio.Client, parquetDB, tableName string) ([]minio.ObjectInfo, error) {
+	prefix := parquetTablePath(parquetDB, tableName)
+	objects := []minio.ObjectInfo{}
+	listOptions := minio.ListObjectsOptions{Prefix: prefix, Recursive: true}
+	for object := range client.ListObjects(ctx, ParquetTestBucket, listOptions) {
+		if object.Err != nil {
+			return nil, fmt.Errorf("error listing objects: %s", object.Err)
+		}
+		objects = append(objects, object)
+	}
+	return objects, nil
+}
+
 // ParquetColumnKinds reads the footer of every parquet data file of a table, partition folders included, and
 // returns, per file, each column's physical type: BYTE_ARRAY, FIXED_LEN_BYTE_ARRAY(16), INT64
 // and so on. Spark reports every byte column as binary, so a fixed width can only be asserted
