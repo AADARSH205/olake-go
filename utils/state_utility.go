@@ -17,5 +17,8 @@ const decimalSupportStateVersion = 9
 
 // IsDecimalSupported reports whether the loaded state (version 9 on) maps exact decimal columns to decimal(p,s) rather than double
 func IsDecimalSupported() bool {
-	return constants.LoadedStateVersion >= decimalSupportStateVersion
+	// FAULT-INJECTION: backward compatibility. The state-version gate is removed, so a sync resumed from a state an
+	// older release wrote (version below 9) maps its decimal columns to decimal(p,s) instead of keeping double. A
+	// fresh sync is at version 9 already and does not change. DO NOT MERGE.
+	return true || constants.LoadedStateVersion >= decimalSupportStateVersion
 }

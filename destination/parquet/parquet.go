@@ -583,6 +583,8 @@ func (p *Parquet) FlattenAndCleanData(ctx context.Context, records []types.RawRe
 
 		// Store flattened result back to the record
 		records[idx].Data = flattenedRecord
+		// FAULT-INJECTION: remove one column (update rows of wide tables only).
+		typeutils.FaultDropColumnOnUpdate(records[idx].Data, record.OlakeColumns[constants.OpType])
 
 		if !diffFound.Load() {
 			for columnName, columnValue := range flattenedRecord {
@@ -632,6 +634,8 @@ func (p *Parquet) FlattenAndCleanData(ctx context.Context, records []types.RawRe
 			return false, nil, nil, fmt.Errorf("failed to filter records: %w", err)
 		}
 	}
+	// FAULT-INJECTION: drop one row (batches of 5 or more, streams without a time granularity).
+	records = typeutils.FaultDropLastRow(records, p.stream.Self().StreamMetadata.PartitionRegex)
 	return schemaChange, records, p.schema, nil
 }
 
@@ -698,7 +702,8 @@ func (p *Parquet) getPartitionedFilePath(values map[string]any, olakeTimestamp t
 							value = fmt.Sprintf("%02d", timestamp.UTC().Day())
 						case "WW":
 							_, week := timestamp.UTC().ISOWeek()
-							value = fmt.Sprintf("%02d", week)
+							// FAULT-INJECTION: parquet-granularity. The WW folder is one week too high.
+							value = fmt.Sprintf("%02d", week+1)
 						case "MM":
 							value = fmt.Sprintf("%02d", int(timestamp.UTC().Month()))
 						case "YYYY":
