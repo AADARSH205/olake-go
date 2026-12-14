@@ -32,7 +32,7 @@ func (f *Flattener) Flatten(rec *types.RawRecord, row map[string]any) error {
 			continue
 		}
 		name := f.name(k)
-		fv, err := flattenValue(v)
+		fv, err := FlattenValue(v)
 		if err != nil {
 			return err
 		}
@@ -71,9 +71,9 @@ func (f *Flattener) winner(data map[string]any, name string) string {
 	return first
 }
 
-// flattenValue flattens one value: scalars as they are, bytes as text when binary is off, anything
+// FlattenValue flattens one value: scalars as they are, bytes as text when binary is off, anything
 // else as JSON text.
-func flattenValue(value any) (any, error) {
+func FlattenValue(value any) (any, error) {
 	switch v := value.(type) {
 	// json.Number is included because the Kafka driver decodes numbers with UseNumber()
 	case bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64,

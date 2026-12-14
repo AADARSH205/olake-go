@@ -29,7 +29,7 @@ import (
 //	T = table.Schema()                     atomic load, once per batch: the latest committed schema
 //	raw mode → raw path, no filter; done
 //	split rows into n chunks               n = min(rows/256, GOMAXPROCS), at least 1; contiguous
-//	build with T, chunks in parallel:      flatten each row into one reused map → append each value
+//	build with T, chunks in parallel:      append each value straight to its column (no per-row map)
 //	                                         a key T lacks, or a value that doesn't fit → stop
 //	no chunk stopped (almost every batch) → one record per chunk, schema T (same pointer); done
 //	a chunk stopped                       → drop the records built so far, then:
@@ -97,6 +97,7 @@ const chunkRows = 256
 
 // chunkCount is one chunk per chunkRows rows, at most GOMAXPROCS chunks.
 // A small batch is one chunk and starts no goroutine.
+// TODO: add a Pool-wide cap on parallel convert workers across writers
 func chunkCount(rows int) int {
 	return max(1, min(rows/chunkRows, runtime.GOMAXPROCS(0)))
 }
@@ -151,72 +152,94 @@ func (t *Thread) buildChunks(S *arrow.Schema, cols *columns, chunks [][]types.Ra
 	return recs, "", nil
 }
 
-// buildChunk flattens each row into one reused map and appends it to S's builders. A row with a
-// key S lacks or a value that doesn't fit its column stops the chunk and sets stop, so the other
+// buildChunk appends each row's values straight to S's builders, with no per-row map. A row with
+// a key S lacks or a value that doesn't fit its column stops the chunk and sets stop, so the other
 // chunks stop too; the builders are dropped, so a half-appended row does no harm.
+//
+// Builders are per column, so every row appends exactly one value to every column: set marks the
+// columns a row filled, and the rest get a null. A row's OLake columns go first, so they win over a
+// source column of the same name.
 func (t *Thread) buildChunk(S *arrow.Schema, cols *columns, rows []types.RawRecord, stop *atomic.Bool,
 ) (arrow.RecordBatch, string, error) {
 	rb := array.NewRecordBuilder(t.pool.mem, S)
 	defer rb.Release()
 	rb.Reserve(len(rows))
-	fl := typeutils.NewFlattener(t.stream.resolve)
-	row := make(map[string]any, len(cols.fields)) // one map, reused for every row of the chunk
-	for i := range rows {
+	set := make([]bool, len(cols.fields))                     // the columns this row filled
+	olakeCol, sourceCol := map[string]int{}, map[string]int{} // key → column, -1 if S lacks it
+	same := func(k string) string { return k }
+	// fill appends a row's non-nil values; misfit names a column S lacks or a value can't go in.
+	fill := func(values map[string]any, name func(string) string, colOf map[string]int) (string, error) {
+		for k, v := range values {
+			if v == nil {
+				continue
+			}
+			i, ok := colOf[k]
+			if !ok { // first time this chunk sees k: resolve it once
+				i = -1
+				if j, has := cols.index[name(k)]; has {
+					i = j
+				}
+				colOf[k] = i
+			}
+			if i < 0 {
+				return name(k), nil
+			}
+			if set[i] {
+				continue // this row already filled the column
+			}
+			bad, err := appendValue(rb.Field(i), cols, i, v)
+			if err != nil {
+				return "", err
+			}
+			if bad {
+				return cols.fields[i].Name, nil
+			}
+			set[i] = true
+		}
+		return "", nil
+	}
+	for r := range rows {
 		if stop.Load() {
 			return nil, "", nil // another chunk found a misfit: this batch is built again
 		}
-		if err := fl.Flatten(&rows[i], row); err != nil { // clears row first
-			return nil, "", err
+		clear(set)
+		misfit, err := fill(rows[r].OlakeColumns, same, olakeCol)
+		if misfit == "" && err == nil {
+			misfit, err = fill(rows[r].Data, t.stream.resolve, sourceCol)
 		}
-		if misfit, err := appendRow(rb, cols, row); err != nil || misfit != "" {
+		if misfit != "" || err != nil {
 			if misfit != "" {
 				stop.Store(true)
 			}
 			return nil, misfit, err
 		}
+		for i, filled := range set {
+			if !filled {
+				rb.Field(i).AppendNull()
+			}
+		}
 	}
 	return rb.NewRecordBatch(), "", nil // its Schema() is S; with T, the pointer the table published
 }
 
-// appendRow appends one flattened row to the builders. misfit names a column the row needs
-// changed: a key the schema lacks, or a value that doesn't fit its column. Table schemas have
-// unique column names.
-func appendRow(rb *array.RecordBuilder, cols *columns, row map[string]any) (misfit string, err error) {
-	matched := 0
-	for i := range cols.fields { // hoisted: schema.Fields() copies the slice on every call
-		f := &cols.fields[i]
-		v, ok := row[f.Name]
-		if !ok {
-			rb.Field(i).AppendNull()
-			continue
-		}
-		matched++
-		// flatten drops nils, so a key that is present has a value.
-		// A string column holds any string: skip TypeFromValue, whose date parse is ~5% of CPU.
-		if _, isString := v.(string); !isString || cols.olake[i] != types.String {
-			if !cols.fits(i, typeutils.TypeFromValue(v)) {
-				return f.Name, nil
-			}
-		}
-		if err := appendValueToBuilder(rb.Field(i), v); err != nil {
-			return "", destination.WriteFailure(fmt.Errorf("column %s: %w", f.Name, err))
+// appendValue appends v to column i: flattened (nested values as JSON text), checked with fits and
+// appended by appendValueToBuilder. bad: the column can't hold v without a schema change; nothing appended.
+// An append error is a WriteFailure naming the column; a flatten error is returned as it is.
+func appendValue(b array.Builder, cols *columns, i int, v any) (bad bool, err error) {
+	fv, err := typeutils.FlattenValue(v)
+	if err != nil {
+		return false, err
+	}
+	// A string column holds any string: skip TypeFromValue, whose date parse is ~5% of CPU.
+	if _, isString := fv.(string); !isString || cols.olake[i] != types.String {
+		if !cols.fits(i, typeutils.TypeFromValue(fv)) {
+			return true, nil
 		}
 	}
-	if matched < len(row) { // fewer matches than keys: a column the schema lacks
-		return missingColumn(cols, row), nil
+	if err := appendValueToBuilder(b, fv); err != nil {
+		return false, destination.WriteFailure(fmt.Errorf("column %s: %w", cols.fields[i].Name, err))
 	}
-	return "", nil
-}
-
-// missingColumn is the first key of row, in sorted order, that the schema lacks.
-func missingColumn(cols *columns, row map[string]any) string {
-	missing := ""
-	for name := range row {
-		if _, ok := cols.index[name]; !ok && (missing == "" || name < missing) {
-			missing = name
-		}
-	}
-	return missing
+	return false, nil
 }
 
 // detectChunks flattens every row again, into one reused map per chunk, and notes the type of

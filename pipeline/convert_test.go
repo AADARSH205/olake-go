@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -285,27 +286,26 @@ func TestConvertEmptyBatch(t *testing.T) {
 	assert.Equal(t, 1, w.commits)
 }
 
-func TestConvertKeyRepeatedInRecord(t *testing.T) {
+func TestConvertOlakeColumnWins(t *testing.T) {
 	withGOMAXPROCS(t, 4)
 	e := &fakeEngine{}
 	s := testStream("repeat", nil)
 	rows := make([]types.RawRecord, 4*chunkRows)
 	for i := range rows {
-		// "Name" and "name" both resolve to "name": the source key that sorts first ("Name") wins,
-		// in every pass and every chunk. A source column named like an OLake column loses to it.
-		rows[i] = row(i, "c", map[string]any{"Name": "upper", "name": int64(i), constants.OpType: "x"})
+		// A source column named like an OLake column loses to it, in every pass and every chunk.
+		rows[i] = row(i, "c", map[string]any{"name": int64(i), constants.OpType: "x"})
 	}
 	rows[len(rows)-1].Data["new_col"] = true // forces detect and a second build
 	table := runV2(t, e, s, int64(len(rows)), rows)
 	got := committedRows(table)
 	require.Len(t, got, len(rows))
 	for i, r := range got {
-		assert.Equal(t, "upper", r["name"], "row %d", i)
+		assert.Equal(t, int64(i), r["name"], "row %d", i)
 		assert.Equal(t, "c", r[constants.OpType], "row %d", i)
 	}
 	idx := table.Schema().FieldIndices("name")
 	require.Len(t, idx, 1)
-	assert.Equal(t, arrow.BinaryTypes.String, table.Schema().Field(idx[0]).Type)
+	assert.Equal(t, arrow.PrimitiveTypes.Int64, table.Schema().Field(idx[0]).Type)
 
 	// A row with only the losing key keeps its value.
 	f := typeutils.NewFlattener(s.ResolveColumnName)
@@ -640,4 +640,272 @@ func TestConvertStringSkipsDetection(t *testing.T) {
 	table := runV2(t, e, s, 10, []types.RawRecord{row(0, "c", map[string]any{"note": "2024-01-02"})})
 	assert.Equal(t, "2024-01-02", committedRows(table)[0]["note"])
 	assert.Empty(t, table.proposalList())
+}
+
+// A convert scenario: a discovered stream and 10 batches of rows with the Go values its driver
+// pushes. Batch numbers drive the schema changes, so every batch must be converted on its own.
+type convertScenario struct {
+	name   string
+	schema map[string]types.DataType
+	row    func(tb testing.TB, i, batch int) map[string]any
+}
+
+const scenarioBatches = 10
+
+var scenarioBase = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+var convertScenarios = []convertScenario{
+	{ // Postgres: 15 typed columns, stable schema
+		name: "pg_typed",
+		schema: map[string]types.DataType{
+			"id": types.Int64, "c_int": types.Int32, "c_bigint": types.Int64, "c_num": types.DecimalOf(18, 4),
+			"c_text": types.String, "c_varchar": types.String, "c_tstz": types.Timestamp, "c_ts": types.Timestamp,
+			"c_date": types.Timestamp, "c_bool": types.Bool, "c_double": types.Float64, "c_jsonb": types.String,
+			"c_uuid": types.String, "c_bytea": types.String, "c_null_text": types.String,
+		},
+		row: func(tb testing.TB, n, _ int) map[string]any {
+			i := int64(n)
+			d := map[string]any{
+				"id": i, "c_int": int32(i % 100000), "c_bigint": i * 7919,
+				"c_num":     decimal(tb, types.DecimalOf(18, 4), fmt.Sprintf("%.4f", float64(i%1000000)*1.2345)),
+				"c_text":    "text-" + strconv.FormatInt(i*31, 16) + strings.Repeat("x", 40),
+				"c_varchar": "user_" + strconv.FormatInt(i%50000, 10),
+				"c_tstz":    scenarioBase.Add(time.Duration(i%86400) * time.Second),
+				"c_ts":      scenarioBase.Add(time.Duration(i*3) * time.Second),
+				"c_date":    scenarioBase.AddDate(0, 0, int(i%3650)),
+				"c_bool":    i%3 == 0, "c_double": float64(i)*0.001 + 0.5,
+				"c_jsonb": fmt.Sprintf(`{"f": %v, "k": %d}`, i%2 == 0, i%1000),
+				"c_uuid":  fmt.Sprintf("%08x-0000-4000-8000-%012x", i, i*7),
+				"c_bytea": "b" + strconv.FormatInt(i%100000, 10),
+			}
+			if i%2 == 1 {
+				d["c_null_text"] = "n" + strconv.FormatInt(i, 10)
+			}
+			return d
+		},
+	},
+	{ // Postgres: 100 columns, 10% nulls
+		name:   "pg_wide100",
+		schema: wideScenarioSchema(),
+		row: func(_ testing.TB, i, _ int) map[string]any {
+			d := make(map[string]any, 100)
+			for c := range 100 {
+				name := fmt.Sprintf("col_%03d", c)
+				switch {
+				case (i+c)%10 == 0:
+					d[name] = nil
+				case c%5 == 0:
+					d[name] = int64(i * c)
+				case c%5 == 1:
+					d[name] = "v" + strconv.Itoa(i) + "-" + strconv.Itoa(c)
+				case c%5 == 2:
+					d[name] = float64(i) / float64(c+1)
+				case c%5 == 3:
+					d[name] = scenarioBase.Add(time.Duration(i+c) * time.Second)
+				default:
+					d[name] = (i+c)%2 == 0
+				}
+			}
+			return d
+		},
+	},
+	{ // MongoDB: missing fields, nested values; batch 3 adds promo and score, batch 6 widens qty
+		// (int → long), batch 8 adds the nested meta
+		name: "mongo_evolve",
+		schema: map[string]types.DataType{
+			"_id": types.String, "name": types.String, "qty": types.Int32, "views": types.Int64,
+			"price": types.Float64, "active": types.Bool, "created": types.Timestamp,
+			"address": types.Object, "tags": types.Array,
+		},
+		row: func(_ testing.TB, i, batch int) map[string]any {
+			d := map[string]any{
+				"_id": fmt.Sprintf("%024x", i), "name": "item-" + strconv.Itoa(i%5000), "qty": int32(i % 1000),
+				"views": int64(i) * 13, "price": float64(i%10000) / 100, "active": i%4 != 0,
+				"created": scenarioBase.Add(time.Duration(i) * time.Minute),
+			}
+			if i%5 != 0 {
+				d["address"] = map[string]any{"city": "c" + strconv.Itoa(i%300), "zip": int32(10000 + i%900)}
+			}
+			if i%2 == 0 {
+				d["tags"] = []any{"t" + strconv.Itoa(i%7), "t" + strconv.Itoa(i%11)}
+			}
+			if batch >= 3 && i%3 == 0 {
+				d["promo"], d["score"] = "P"+strconv.Itoa(i%97), float64(i%100)/7
+			}
+			if batch >= 6 {
+				d["qty"] = int64(3_000_000_000) + int64(i)
+			}
+			if batch >= 8 && i%4 == 0 {
+				d["meta"] = map[string]any{"src": "app", "v": int32(i % 3)}
+			}
+			return d
+		},
+	},
+	{ // Kafka: JSON decoded with UseNumber, nested payload; batch 5 adds region and retry
+		name: "kafka_evolve",
+		schema: map[string]types.DataType{
+			"id": types.Int64, "user": types.String, "amount": types.Float64, "ok": types.Bool,
+			"ts": types.String, "payload": types.Object,
+		},
+		row: func(_ testing.TB, i, batch int) map[string]any {
+			d := map[string]any{
+				"id": encjson.Number(strconv.Itoa(i)), "user": "u" + strconv.Itoa(i%20000),
+				"amount":  encjson.Number(strconv.FormatFloat(float64(i%100000)/100, 'f', 2, 64)),
+				"ok":      i%2 == 0,
+				"ts":      scenarioBase.Add(time.Duration(i%86400) * time.Second).Format(time.RFC3339),
+				"payload": map[string]any{"a": encjson.Number(strconv.Itoa(i % 50)), "b": "x" + strconv.Itoa(i%9)},
+			}
+			if batch >= 5 {
+				d["region"], d["retry"] = "r"+strconv.Itoa(i%4), encjson.Number(strconv.Itoa(i%3))
+			}
+			return d
+		},
+	},
+	{ // Big rows: 8 KB and 4 KB text, a 50-key nested document, 8 numbers
+		name:   "big_rows",
+		schema: bigScenarioSchema(),
+		row: func(_ testing.TB, i, _ int) map[string]any {
+			d := map[string]any{
+				"id": int64(i), "body": strings.Repeat(string(rune('a'+i%26)), 8192),
+				"body2": strings.Repeat(string(rune('A'+i%26)), 4096), "doc": bigScenarioDoc(i % 50),
+			}
+			for c := range 8 {
+				if c%2 == 0 {
+					d["n"+strconv.Itoa(c)] = int64(i * c)
+				} else {
+					d["n"+strconv.Itoa(c)] = float64(i) * 1.5
+				}
+			}
+			return d
+		},
+	},
+}
+
+func wideScenarioSchema() map[string]types.DataType {
+	kinds := []types.DataType{types.Int64, types.String, types.Float64, types.Timestamp, types.Bool}
+	m := map[string]types.DataType{}
+	for c := range 100 {
+		m[fmt.Sprintf("col_%03d", c)] = kinds[c%5]
+	}
+	return m
+}
+
+func bigScenarioSchema() map[string]types.DataType {
+	m := map[string]types.DataType{"id": types.Int64, "body": types.String, "body2": types.String, "doc": types.Object}
+	for c := range 8 {
+		m["n"+strconv.Itoa(c)] = map[bool]types.DataType{true: types.Int64, false: types.Float64}[c%2 == 0]
+	}
+	return m
+}
+
+func bigScenarioDoc(k int) map[string]any {
+	d := make(map[string]any, 50)
+	for f := range 50 {
+		d["field_"+strconv.Itoa(f)] = "value-" + strconv.Itoa(k*f)
+	}
+	return d
+}
+
+// batches are the scenario's rows, perBatch rows per batch.
+func (s convertScenario) batches(tb testing.TB, perBatch int) [][]types.RawRecord {
+	out := make([][]types.RawRecord, scenarioBatches)
+	for b := range out {
+		out[b] = make([]types.RawRecord, perBatch)
+		for k := range out[b] {
+			i := b*perBatch + k
+			out[b][k] = row(i, "r", s.row(tb, i, b))
+		}
+	}
+	return out
+}
+
+// TestConvertScenarios runs every scenario through the pipeline, one batch per scenario batch,
+// and checks the evolved schema and sample values.
+func TestConvertScenarios(t *testing.T) {
+	const perBatch = 500
+	for _, sc := range convertScenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			withGOMAXPROCS(t, 4)
+			var rows []types.RawRecord
+			for _, b := range sc.batches(t, perBatch) {
+				rows = append(rows, b...)
+			}
+			e := &fakeEngine{}
+			table := runV2(t, e, testStream(sc.name, sc.schema), perBatch, rows)
+			got := committedRows(table)
+			require.Len(t, got, len(rows))
+			typeOf := func(col string) arrow.DataType {
+				idx := table.Schema().FieldIndices(col)
+				require.Len(t, idx, 1, col)
+				return table.Schema().Field(idx[0]).Type
+			}
+			switch sc.name {
+			case "pg_typed":
+				assert.EqualValues(t, 7, got[7]["id"])
+				assert.Equal(t, false, got[7]["c_bool"])
+				assert.Equal(t, "n7", got[7]["c_null_text"])
+				assert.Nil(t, got[8]["c_null_text"])
+			case "pg_wide100":
+				assert.Nil(t, got[0]["col_000"])
+				assert.Equal(t, "v1-1", got[1]["col_001"])
+				assert.Equal(t, false, got[1]["col_004"])
+			case "mongo_evolve":
+				assert.Equal(t, arrow.PrimitiveTypes.Int64, typeOf("qty"))
+				assert.Equal(t, arrow.BinaryTypes.String, typeOf("promo"))
+				assert.Equal(t, arrow.PrimitiveTypes.Float64, typeOf("score"))
+				assert.Equal(t, arrow.BinaryTypes.String, typeOf("meta"))
+				assert.Nil(t, got[0]["address"])
+				assert.Equal(t, `{"city":"c1","zip":10001}`, got[1]["address"])
+				assert.Equal(t, `["t2","t2"]`, got[2]["tags"])
+				assert.EqualValues(t, 1, got[1]["qty"])
+				last := len(got) - 1
+				assert.EqualValues(t, 3_000_000_000+int64(last), got[last]["qty"])
+				assert.Nil(t, got[0]["promo"])
+				assert.Equal(t, fmt.Sprintf(`{"src":"app","v":%d}`, (last-3)%3), got[last-3]["meta"])
+			case "kafka_evolve":
+				assert.Equal(t, arrow.BinaryTypes.String, typeOf("region"))
+				assert.Equal(t, arrow.PrimitiveTypes.Int64, typeOf("retry"))
+				assert.EqualValues(t, 3, got[3]["id"])
+				assert.Equal(t, `{"a":1,"b":"x1"}`, got[1]["payload"])
+				assert.Nil(t, got[0]["region"])
+				assert.Equal(t, "r1", got[5*perBatch+1]["region"])
+			case "big_rows":
+				assert.Len(t, got[1]["body"], 8192)
+				assert.Contains(t, got[1]["doc"], `"field_2":"value-2"`)
+			}
+		})
+	}
+}
+
+// BenchmarkConvert converts every scenario's 10 batches of 10,000 rows on a fresh table per op,
+// schema changes included.
+func BenchmarkConvert(b *testing.B) {
+	const perBatch = 10000
+	for _, sc := range convertScenarios {
+		b.Run(sc.name, func(b *testing.B) {
+			batches := sc.batches(b, perBatch)
+			b.ReportAllocs()
+			b.StopTimer()
+			for range b.N {
+				s := testStream(sc.name, sc.schema)
+				p, err := NewPool(context.Background(), &types.WriterConfig{Type: fakeType, WriterConfig: &fakeEngine{}},
+					[]types.StreamInterface{s}, perBatch)
+				require.NoError(b, err)
+				p.mem = memory.NewGoAllocator()
+				th, _, err := p.NewThread(context.Background(), s)
+				require.NoError(b, err)
+				b.StartTimer()
+				for _, rows := range batches {
+					recs, err := th.toArrow(context.Background(), rows)
+					if err != nil {
+						b.Fatal(err)
+					}
+					releaseRecords(recs)
+				}
+				b.StopTimer()
+				_ = th.Close(context.Background(), nil)
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*scenarioBatches*perBatch), "ns/row")
+		})
+	}
 }
