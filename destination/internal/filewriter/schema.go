@@ -40,6 +40,12 @@ type Props struct {
 	// NoDictionary lists columns written without a dictionary: _olake_id, _olake_timestamp,
 	// _cdc_timestamp. Their values are unique or nearly so.
 	NoDictionary []string
+	// DictionaryFallback drops a column's dictionary for plain encoding when, at its first data
+	// page, dictionary plus indices are not smaller than the plain values (parquet-java's
+	// fallback, which earlier versions' Iceberg writer used). arrow-go runs that check only for
+	// uncompressed columns unless told to; without it a near-unique column keeps its dictionary
+	// until the dictionary size limit and its files grow.
+	DictionaryFallback bool
 	// KeyValue is the footer's key-value metadata. Iceberg: delete-type and delete-field-ids on
 	// equality deletes, iceberg.schema on deletes. Written in key order.
 	KeyValue map[string]string
@@ -74,16 +80,17 @@ func noDictionary() []string {
 }
 
 // IcebergProps is the Iceberg engine's file settings: Iceberg's defaults (TableProperties.java,
-// Parquet.java) with 128 MB row groups, the dictionary off for the OLake columns and integers
-// without the INT annotation. The engine adds its key-value metadata and the table's write
-// properties.
+// Parquet.java) with 128 MB row groups, the dictionary off for the OLake columns and dropped where
+// it does not pay off (DictionaryFallback), and integers without the INT annotation. The engine
+// adds its key-value metadata and the table's write properties.
 func IcebergProps() Props {
 	return Props{
-		Codec:         compress.Codecs.Zstd, // write.parquet.compression-codec
-		Level:         defaultZstdLevel,     // write.parquet.compression-level: unset, parquet-java's 3
-		RowGroupBytes: defaultRowGroupBytes,
-		PageSize:      1 << 20, // write.parquet.page-size-bytes
-		NoDictionary:  noDictionary(),
+		Codec:              compress.Codecs.Zstd, // write.parquet.compression-codec
+		Level:              defaultZstdLevel,     // write.parquet.compression-level: unset, parquet-java's 3
+		RowGroupBytes:      defaultRowGroupBytes,
+		PageSize:           1 << 20, // write.parquet.page-size-bytes
+		NoDictionary:       noDictionary(),
+		DictionaryFallback: true,
 		Base: []parquet.WriterProperty{
 			parquet.WithDictionaryPageSizeLimit(2 << 20), // write.parquet.dict-size-bytes
 			parquet.WithDictionaryDefault(true),

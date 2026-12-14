@@ -66,6 +66,11 @@ func createFile(out Output, s *arrow.Schema, props Props) (*parquetFile, error) 
 	for _, col := range props.NoDictionary {
 		opts = append(opts, parquet.WithDictionaryFor(col, false))
 	}
+	if props.DictionaryFallback {
+		for i := range sc.NumColumns() {
+			opts = append(opts, parquet.WithDictionaryCostFallbackFor(sc.Column(i).Path(), true))
+		}
+	}
 	kv, err := keyValue(props, s)
 	if err != nil {
 		return nil, err

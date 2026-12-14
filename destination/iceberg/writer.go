@@ -174,6 +174,9 @@ func (w *icebergWriter) apply(ctx context.Context, ids *array.String, plan []row
 		if p.posDelete && w.seen == nil && p.prevRow < 0 {
 			// An index hit carries no partition (types.RowLocation has none), so the delete goes
 			// to the partition being written, as in earlier versions.
+			// TODO(REG-1, streaming-upload PR): on partitioned tables a key-only delete or partition move
+			// puts the delete in the wrong partition, so Spark/Trino/Flink never apply it. Staging works
+			// because its delete files carry file_path bounds, which make them file-scoped, not partition-scoped.
 			prev.part = at[i].part
 		}
 		switch {

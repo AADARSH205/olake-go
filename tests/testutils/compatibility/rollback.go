@@ -115,8 +115,16 @@ func getRollbackBaselines(t *testing.T, _ string) ([]string, error) {
 // started from -- a killed run's state never reaches the next one -- and the baseline runs the case
 // again over whatever the killed run left in the destination. The case's source changes are made
 // once, before the killed run.
+//
+// The switch's discover runs first, before those changes, as every other switch's does
+// (performOlakeVersionUpgrade before prepareCase in runSync): a discover after the case's
+// evolve-schema would widen this side's catalog while the reference side, which never switches,
+// keeps the one it started with, and the two would then write different column types.
 func runKilledThenRecovered(t *testing.T, cfg *testutils.TestConfig, group compatibilityGroup, c syncCase, baseline string) {
 	t.Helper()
+	candidate := cfg.DriverVersion
+	performOlakeVersionUpgrade(t, cfg, baseline)
+	cfg.DriverVersion = candidate // the killed run is the candidate's, on the catalog the baseline just wrote
 	require.NoError(t, testutils.SaveStateFile(cfg), "failed to save the state the killed run starts from")
 	prepareCase(t, cfg, group, c)
 
@@ -135,7 +143,7 @@ func runKilledThenRecovered(t *testing.T, cfg *testutils.TestConfig, group compa
 	}
 	require.NoError(t, testutils.RestoreStateFile(cfg), "failed to restore the state the killed run started from")
 
-	performOlakeVersionUpgrade(t, cfg, baseline)
+	cfg.DriverVersion = baseline
 	syncOnly(t, cfg, group, c)
 }
 

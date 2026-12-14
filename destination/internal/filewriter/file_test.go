@@ -236,9 +236,47 @@ func TestDictionaryOffForOlakeColumns(t *testing.T) {
 	if hasDictPage(t, meta, "b") {
 		t.Error("a boolean column has a dictionary page")
 	}
-	if !hasDictPage(t, meta, "i32") {
-		t.Error("i32 has no dictionary page; Iceberg's files have the dictionary on by default")
+	if hasDictPage(t, meta, "i32") {
+		t.Error("i32 (every value distinct) kept its dictionary; the fallback should drop it")
 	}
+}
+
+// TestDictionaryFallback: Iceberg's files keep the dictionary where it pays off and fall back to
+// plain encoding for a near-unique column, as parquet-java does; without the fallback the unique
+// column keeps its dictionary and the file is larger.
+func TestDictionaryFallback(t *testing.T) {
+	s := arrow.NewSchema([]arrow.Field{
+		{Name: "unique", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+		{Name: "status", Type: arrow.BinaryTypes.String, Nullable: true},
+	}, nil)
+	b := array.NewRecordBuilder(memory.DefaultAllocator, s)
+	defer b.Release()
+	for r := range 50_000 {
+		b.Field(0).(*array.Int64Builder).Append(int64(r) * 7_919)
+		b.Field(1).(*array.StringBuilder).Append(fmt.Sprintf("status-%d", r%5))
+	}
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+
+	withFallback := writeFile(t, s, IcebergProps(), rec)
+	meta := parquetReader(t, withFallback).MetaData()
+	if hasDictPage(t, meta, "unique") {
+		t.Error("the unique column kept its dictionary")
+	}
+	if !hasDictPage(t, meta, "status") {
+		t.Error("the low-cardinality column lost its dictionary")
+	}
+
+	props := IcebergProps()
+	props.DictionaryFallback = false
+	without := writeFile(t, s, props, rec)
+	if !hasDictPage(t, parquetReader(t, without).MetaData(), "unique") {
+		t.Error("without the fallback the unique column should keep its dictionary")
+	}
+	if len(withFallback) >= len(without) {
+		t.Errorf("file with the fallback is %d bytes, not smaller than %d without", len(withFallback), len(without))
+	}
+	assertSameValues(t, rec, readTable(t, withFallback))
 }
 
 func TestRowGroupsCloseBySize(t *testing.T) {

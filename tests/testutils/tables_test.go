@@ -18,6 +18,23 @@ func TestTableName(t *testing.T) {
 	}
 }
 
+// A suite name that pushes the table name past Postgres's 63 bytes (the rollback suite's, for one)
+// still yields a distinct name that fits.
+func TestTableNameFitsIdentifierLimit(t *testing.T) {
+	ref := &TestConfig{Driver: "postgres", Suite: "compatibilityrollback_v0_13_2_legacy_cdc_ref"}
+	rbk := &TestConfig{Driver: "postgres", Suite: "compatibilityrollback_v0_13_2_legacy_cdc_rbk"}
+	a, b := ref.TableName("postgres"), rbk.TableName("postgres")
+	if len(a) > maxTableNameLength || len(b) > maxTableNameLength {
+		t.Fatalf("names longer than %d: %q (%d), %q (%d)", maxTableNameLength, a, len(a), b, len(b))
+	}
+	if a == b {
+		t.Fatalf("two suites share the table name %q", a)
+	}
+	if a != ref.TableName("postgres") {
+		t.Fatalf("table name is not deterministic")
+	}
+}
+
 // twoStreamCatalog is a streams v1 document with two tables, both selected.
 func twoStreamCatalog(t *testing.T, namespace string) *TestConfig {
 	t.Helper()

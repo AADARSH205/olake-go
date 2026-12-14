@@ -119,6 +119,10 @@ func TestRollAtTargetSize(t *testing.T) {
 	s := newStore()
 	spec := dataSpec(s)
 	spec.TargetSize = 24 << 10
+	// Pages scaled to the tiny target, as 1 MB pages are to the 512 MB default: a file's size
+	// counts its open pages before compression, so pages as large as the target would close files
+	// far below it once the dictionary falls back to plain encoding.
+	spec.Props.PageSize = 2 << 10
 	w := New(spec)
 	p := Partition{Key: "p", Path: "p"}
 	var ws []written
