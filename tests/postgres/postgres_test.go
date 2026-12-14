@@ -110,7 +110,11 @@ func postgresSyncConfig(t *testing.T, setRows func(*testutils.TableSpec), opts .
 
 func TestPostgresSync(t *testing.T) {
 	t.Parallel()
-	postgresSyncConfig(t, setPostgresExpectedRows).TestSync(t)
+	cfg := postgresSyncConfig(t, setPostgresExpectedRows)
+	cfg.TestSync(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+	})
 }
 
 // TestPostgresDecimalSync partitions and filters on a NUMERIC(18,4) column that evolve-schema widens to NUMERIC(20,4).
@@ -184,7 +188,10 @@ func TestPostgresDecimalSync(t *testing.T) {
 			t.Parallel()
 			cfg := postgresSyncConfig(t, tc.setRows)
 			tc.configure(cfg)
-			cfg.TestCommonSync(t)
+			cfg.TestCommonSync(t, []integration.SyncRun{
+				{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+				{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+			})
 			if !testutils.KeepTestData() {
 				cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
 			}
@@ -198,7 +205,10 @@ func TestPostgres2PC(t *testing.T) {
 	setPostgres2PCExpectedRows(cfg.Tables[postgresDefaultTableKey])
 	cfg.Tables[postgresDefaultTableKey].DestinationDataTypeSchema = PostgresToDestinationSchema
 	createReplicationSlot(t, cfg.TestConfig)
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.TwoPCCDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.TwoPCIncrementalSteps(), KeepIcebergTables: true},
+	})
 }
 
 // TestPostgres2PCMultiTable runs one CDC sync over several tables, so every run ends in several

@@ -203,7 +203,10 @@ func TestKafkaSync(t *testing.T) {
 	for _, format := range kafkaFormats {
 		t.Run(format.name, func(t *testing.T) {
 			t.Parallel()
-			format.newSyncTestHandler(t).TestSync(t)
+			cfg := format.newSyncTestHandler(t)
+			cfg.TestSync(t, []integration.SyncRun{
+				{Mode: "strict_cdc", SeedOp: "add", Iceberg: cfg.KafkaCDCSteps(), Parquet: cfg.KafkaCDCSteps()},
+			})
 		})
 	}
 }
@@ -213,7 +216,9 @@ func TestKafka2PC(t *testing.T) {
 	cfg := kafkaJSONBaseConfig(t)
 	setKafka2PCExpectedRows(cfg.Tables[kafkaDefaultTableKey])
 	cfg.Tables[kafkaDefaultTableKey].DestinationDataTypeSchema = KafkaToDestinationJSONSchema
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "strict_cdc", SeedOp: "add", Iceberg: cfg.KafkaTwoPCSteps()},
+	})
 }
 
 func TestKafkaRebalance(t *testing.T) {
@@ -251,9 +256,9 @@ func TestKafkaUpsert(t *testing.T) {
 		update        string
 		skipTombstone bool
 	}{
-		{"kafka_key_json", true, []string{"_kafka_key"}, "", "", false},
-		{"kafka_key_avro", false, []string{"_kafka_key"}, "", "", false},
-		{"record_key_field", true, []string{"key"}, "", "", true},
+		{"kafka_key_json", true, []string{"_kafka_key"}, "upsert_add", "upsert_update", false},
+		{"kafka_key_avro", false, []string{"_kafka_key"}, "upsert_add", "upsert_update", false},
+		{"record_key_field", true, []string{"key"}, "upsert_add", "upsert_update", true},
 		{"single_body_column", true, []string{"customer_id"}, "upsert_column_add", "upsert_column_update", true},
 		{"composite_body_columns", true, []string{"customer_id", "order_id"}, "upsert_column_add", "upsert_column_update", true},
 	}
@@ -270,9 +275,14 @@ func TestKafkaUpsert(t *testing.T) {
 			cfg.Tables = map[string]*testutils.TableSpec{kafkaDefaultTableKey: cfg.Tables[kafkaDefaultTableKey]}
 			cfg.DedupKeys = tc.dedup
 			cfg.UpsertAddOp = tc.add
-			cfg.UpsertUpdateOp = tc.update
-			cfg.SkipTombstone = tc.skipTombstone
-			cfg.TestSync(t)
+			cfg.TestSync(t, []integration.SyncRun{
+				{
+					Mode:    "strict_cdc",
+					SeedOp:  tc.add,
+					Iceberg: cfg.UpsertSteps("c", tc.update, !tc.skipTombstone),
+					Parquet: cfg.UpsertSteps("u", tc.update, !tc.skipTombstone),
+				},
+			})
 		})
 	}
 
@@ -282,13 +292,13 @@ func TestKafkaUpsert(t *testing.T) {
 		dedup      []string
 		expectFail bool
 		wantErr    string
-		syncs      []integration.Upsert
+		syncs      []integration.SyncStep
 	}{
 		{
 			name:  "update_dropped_by_filter",
 			seed:  "upsert_add",
 			dedup: []string{"_kafka_key"},
-			syncs: []integration.Upsert{
+			syncs: []integration.SyncStep{
 				{
 					Name:     "insert",
 					UseState: false,
@@ -308,7 +318,7 @@ func TestKafkaUpsert(t *testing.T) {
 			name:  "update_changes_partition",
 			seed:  "upsert_add",
 			dedup: []string{"_kafka_key"},
-			syncs: []integration.Upsert{
+			syncs: []integration.SyncStep{
 				{
 					Name:     "insert",
 					UseState: false,
@@ -328,7 +338,7 @@ func TestKafkaUpsert(t *testing.T) {
 			name:  "same_key_same_partition",
 			seed:  "upsert_same_key_batch",
 			dedup: []string{"_kafka_key"},
-			syncs: []integration.Upsert{
+			syncs: []integration.SyncStep{
 				{
 					Name:     "insert",
 					UseState: false,
@@ -341,7 +351,7 @@ func TestKafkaUpsert(t *testing.T) {
 			name:  "same_key_cross_partition",
 			seed:  "upsert_add",
 			dedup: []string{"_kafka_key"},
-			syncs: []integration.Upsert{
+			syncs: []integration.SyncStep{
 				{
 					Name:     "insert",
 					UseState: false,
@@ -368,7 +378,7 @@ func TestKafkaUpsert(t *testing.T) {
 			name:  "dedup_value_empty",
 			seed:  "upsert_empty",
 			dedup: []string{"customer_id"},
-			syncs: []integration.Upsert{
+			syncs: []integration.SyncStep{
 				{
 					Name:     "insert",
 					UseState: false,
@@ -394,7 +404,9 @@ func TestKafkaUpsert(t *testing.T) {
 				cfg.RunUpsertIcebergExpectFail(t, tc.seed, tc.wantErr)
 				return
 			}
-			cfg.RunUpsertIceberg(t, tc.seed, tc.syncs)
+			cfg.TestCommonSync(t, []integration.SyncRun{
+				{Mode: "strict_cdc", SeedOp: tc.seed, Iceberg: tc.syncs, ArrowOnly: true},
+			})
 		})
 	}
 }

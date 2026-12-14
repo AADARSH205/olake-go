@@ -31,8 +31,6 @@ type TestHandler struct {
 	ParquetTypeMapping      map[string]string
 	DedupKeys               []string
 	UpsertAddOp             string
-	UpsertUpdateOp          string
-	SkipTombstone           bool
 	MultiTableSource        *MultiTableSource // the driver's source access for TestMultiTableCDC; nil for drivers that do not run it
 }
 
@@ -41,10 +39,10 @@ func (th *TestHandler) seedOp() string {
 	return testutils.Ternary(len(th.DedupKeys) > 0, testutils.Ternary(th.UpsertAddOp != "", th.UpsertAddOp, "upsert_add"), "add").(string)
 }
 
-// expectedRowsForOperation returns, for each table key, the rows that table expects after operation (see
-// testutils.TableSpec.ExpectedRowsByOperation). An entry is nil when the table names no rows for it; verify
+// ExpectedRowsForOperation returns, for each table key, the rows that table expects after operation (see
+// testutils.TableSpec.ExpectedRowsByOperation): what a SyncStep of a suite's own step list expects. An entry is nil when the table names no rows for it; verify
 // accepts nil rows only for a delete ("d") and fails any other op.
-func (th *TestHandler) expectedRowsForOperation(operation string) map[string]testutils.ExpectedRows {
+func (th *TestHandler) ExpectedRowsForOperation(operation string) map[string]testutils.ExpectedRows {
 	rows := map[string]testutils.ExpectedRows{}
 	for _, spec := range th.TableSpecs() {
 		rows[spec.TableKey] = spec.ExpectedRowsByOperation[testutils.Operation(operation)]
@@ -383,17 +381,6 @@ func (th *TestHandler) IcebergWriter(
 	defer func() { th.icebergDestination = previous }()
 
 	return testFunc(ctx, t)
-}
-
-type syncTestCase struct {
-	name                     string
-	operation                string
-	useState                 bool
-	opSymbol                 string
-	expected                 map[string]testutils.ExpectedRows   // each table's expected row, keyed by table key
-	preSetup                 []func(*testutils.TestConfig) error // host-side actions executed before the sync
-	verifyNoDuplicates       bool                                // if true, assert COUNT(*) == COUNT(DISTINCT _olake_id) after sync
-	expectedRowCountByOpType int64                               // when > 0, assert COUNT(DISTINCT _olake_id) == this value (catches over-sync and under-sync)
 }
 
 // updateStreamsConfig runs updateStreamConfig on every table's stream. An incremental stream reads its own table's

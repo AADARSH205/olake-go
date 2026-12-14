@@ -309,7 +309,7 @@ func (th *TestHandler) TestUnchangedToastRecovery(t *testing.T) {
 			// every backfilled row, and then the updated one, carries the full col_toast
 			toastRows := func(operation string) map[string]testutils.ExpectedRows {
 				expected := map[string]testutils.ExpectedRows{}
-				for table, rows := range th.expectedRowsForOperation(operation) {
+				for table, rows := range th.ExpectedRowsForOperation(operation) {
 					expected[table] = testutils.ExpectedRows{}
 					for key := range rows {
 						expected[table][key] = map[string]any{"col_toast": toastValue}

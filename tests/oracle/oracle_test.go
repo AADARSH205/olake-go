@@ -81,7 +81,10 @@ func oracleSyncConfig(t *testing.T, setRows func(*testutils.TableSpec), opts ...
 
 func TestOracleSync(t *testing.T) {
 	t.Parallel()
-	oracleSyncConfig(t, setOracleExpectedRows).TestSync(t)
+	cfg := oracleSyncConfig(t, setOracleExpectedRows)
+	cfg.TestSync(t, []integration.SyncRun{
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+	})
 }
 
 // TestOracleDecimalSync partitions and filters on a NUMBER(18,4) column. The filter cases use the decimal
@@ -155,7 +158,9 @@ func TestOracleDecimalSync(t *testing.T) {
 			t.Parallel()
 			cfg := oracleSyncConfig(t, tc.setRows)
 			tc.configure(cfg)
-			cfg.TestCommonSync(t)
+			cfg.TestCommonSync(t, []integration.SyncRun{
+				{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+			})
 			if !testutils.KeepTestData() {
 				cfg.ExecuteQuery(t.Context(), t, cfg.TestConfig, "drop")
 			}
@@ -168,7 +173,9 @@ func TestOracle2PC(t *testing.T) {
 	cfg := oracleBaseConfig(t)
 	setOracle2PCExpectedRows(cfg.Tables[oracleDefaultTableKey])
 	cfg.Tables[oracleDefaultTableKey].DestinationDataTypeSchema = OracleToDestinationSchema
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.TwoPCIncrementalSteps(), KeepIcebergTables: true},
+	})
 }
 
 // TestOracleCompatibility pins the backward-compatibility contract: the same scenarios run on a released
