@@ -128,8 +128,7 @@ func (k *Kafka) StreamChanges(ctx context.Context, readerID int, metadataStates 
 		stream := currentPartitionMeta.Stream
 		dedupKeys := stream.Self().StreamMetadata.DedupKeys
 		bytesRead := int64(len(record.Message.Key) + len(record.Message.Value))
-		// FAULT-INJECTION: upsert. Ignore upsert mode, always append.
-		if true || !stream.ResolveUpsertOp() {
+		if !stream.ResolveUpsertOp() {
 			//append only
 			if record.Data != nil {
 				if err := processFn(ctx, abstract.NewCDCChange(stream, record.Message.Timestamp, "create", record.Data, nil, bytesRead, nil)); err != nil {

@@ -103,8 +103,7 @@ func newServiceClient(cfg Config, serviceURL string) (*azblob.Client, error) {
 }
 
 func (a *Store) ObjectKey(relativePath string) string {
-	// FAULT-INJECTION: azure. Write under a wrong folder.
-	return path.Join(a.prefix, "fault-injection", relativePath)
+	return path.Join(a.prefix, relativePath)
 }
 
 func (a *Store) blobClient(key string) *blob.Client {

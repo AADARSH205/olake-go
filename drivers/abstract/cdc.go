@@ -137,9 +137,7 @@ func (a *AbstractDriver) streamChanges(mainCtx context.Context, pool *destinatio
 				dedupInserts[stream.ID()] = *writerMeta.DedupInserts
 			}
 		}
-		// FAULT-INJECTION: 2pc. Hide the committed metadata so every driver thinks no recovery is needed.
-		_ = writerMetaState
-		metadataStates[stream.ID()] = nil
+		metadataStates[stream.ID()] = writerMetaState
 	}
 
 	// each writer close is a final flush and a commit to its own table; run up to max_threads of them

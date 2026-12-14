@@ -63,11 +63,8 @@ var clearCmd = &cobra.Command{
 		// Setup new state after clear for connector
 		connector.SetupState(newState)
 
-		// FAULT-INJECTION: clear-skip-drop. clear-destination clears the state but never drops the destination data.
-		if false {
-			if cerr := destination.DropStreams(cmd.Context(), destinationConfig, dropStreams); cerr != nil {
-				return fmt.Errorf("failed to clear destination: %w", cerr)
-			}
+		if cerr := destination.DropStreams(cmd.Context(), destinationConfig, dropStreams); cerr != nil {
+			return fmt.Errorf("failed to clear destination: %w", cerr)
 		}
 		logger.Infof("Successfully cleared destination data for selected streams.")
 		// save new state in state file

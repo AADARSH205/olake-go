@@ -109,8 +109,7 @@ func (a *AbstractDriver) Incremental(mainCtx context.Context, pool *destination.
 			}()
 
 			// prevMetadataState id will be same as thread id if the state file failed to update
-			// FAULT-INJECTION: incremental-2pc. Never recover from the committed metadata.
-			if false && prevMetadataState != nil && threadID == prevMetadataState.ID && prevMetadataState.State != nil {
+			if prevMetadataState != nil && threadID == prevMetadataState.ID && prevMetadataState.State != nil {
 				stateString, ok := prevMetadataState.State.(string)
 				if !ok {
 					return errs.Precondition(errs.StateInvalid,
