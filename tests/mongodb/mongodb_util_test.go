@@ -11,6 +11,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/datazip-inc/olake/tests/testutils"
+	"github.com/datazip-inc/olake/tests/testutils/integration"
 	"github.com/datazip-inc/olake/tests/testutils/performance"
 	"github.com/datazip-inc/olake/tests/testutils/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -171,6 +172,23 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		insertTestData(ctx, t, collection, "varchar_val")
 		return
 
+	// The partition suite's operations (see integration.PartitionAddOp): the standard documents without the document
+	// the filter drops (no filter applies there), then one seeded document per partition field, the move of every
+	// seeded document to another partition, and the delete of the first seeded document.
+	case integration.PartitionAddOp:
+		insertTestData(ctx, t, collection, "varchar_val")
+		insertPartitionDocuments(ctx, t, collection, conf.Tables[tableKey].StreamSettings)
+		return
+
+	case integration.PartitionUpdateOp, integration.PartitionCDCUpdateOp:
+		movePartitionDocuments(ctx, t, collection, conf.Tables[tableKey].StreamSettings)
+		return
+
+	case integration.PartitionDeleteOp:
+		filter := bson.M{mongodbRowKey: integration.PartitionSeedID}
+		_, err := collection.DeleteOne(ctx, filter)
+		require.NoError(t, err, "Failed to delete document")
+
 	case "add_mixed_id_mostly_objectid", "add_mixed_id_mostly_integer":
 		mixedCase, _ := mixedIDCaseBySeedOp(operation)
 		insertMixedIDData(ctx, t, collection, mixedCase.docs())
@@ -265,7 +283,9 @@ func seedColumnTypes() map[string][]string {
 // insertCDCDocument inserts the document the CDC insert case syncs, with varcharName in name_varchar.
 func insertCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
 	t.Helper()
-	_, err := collection.InsertOne(ctx, mongodbDocument(6, bson.M{"name_varchar": varcharName, "excludedColumn": 101}))
+	overrides := bson.M{"name_varchar": varcharName, "excludedColumn": 101}
+	document := mongodbDocument(6, overrides)
+	_, err := collection.InsertOne(ctx, document)
 	require.NoError(t, err, "Failed to insert document")
 }
 
@@ -273,62 +293,22 @@ func insertCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Coll
 // into the destination: the standard document with a timestamp before the filter's bound.
 func insertFilteredCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
 	t.Helper()
-	_, err := collection.InsertOne(ctx, mongodbDocument(999, bson.M{
-		"id_cursor":      -1,
-		"id_bigint":      int64(111111111111111),
-		"id_int":         int32(0),
-		"id_timestamp":   time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC),
-		"id_double":      float64(50.123),
-		"excludedColumn": 200,
-	}))
+	document, _ := mongodbOverriddenDocument(999, mongodbFilteredInsertOverrides)
+	_, err := collection.InsertOne(ctx, document)
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
-// updateCDCDocument updates the document the CDC update case syncs, with updatedName in name_varchar.
+// updateCDCDocument updates the document the CDC update case syncs: document 1 gets every field of
+// mongodbUpdateOverrides, with updatedName in name_varchar.
 func updateCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection, updatedName string) {
 	t.Helper()
 	filter := bson.M{"id": int32(1)}
-	update := bson.M{
-		"$set": bson.M{
-			"id_bigint":             int64(987654321098765),
-			"id_int":                int64(200),
-			"id_timestamp":          time.Date(2024, 7, 1, 15, 30, 0, 0, time.UTC),
-			"id_double":             float64(202.456),
-			"id_bool":               false,
-			"id_cursor":             nil,
-			"created_timestamp":     primitive.Timestamp{T: uint32(1754905699), I: 1},
-			"id_nil":                nil,
-			"id_regex":              primitive.Regex{Pattern: "updated.*", Options: "i"},
-			"id_nested":             nestedDoc,
-			"id_minkey":             primitive.MinKey{},
-			"id_maxkey":             primitive.MaxKey{},
-			"name_varchar":          updatedName,
-			"id_int32_edge":         int32(2147483647),
-			"id_int64_edge":         int64(9223372036854775807),
-			"id_double_max":         float64(-1.7976931348623157e308),
-			"id_double_tiny":        float64(-5e-324),
-			"id_double_negzero":     float64(0),
-			"id_string_empty":       nil,
-			"id_string_special":     "",
-			"id_string_long":        "short",
-			"id_date_edge":          time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC),
-			"id_date_preepoch":      time.Date(1969, 12, 31, 23, 59, 59, 999000000, time.UTC),
-			"id_val_to_null":        nil,
-			"id_val_to_null_string": nil,
-			"id_val_to_null_double": nil,
-			"id_val_to_null_date":   nil,
-			"id_null_stay":          nil,
-			"id_empty_doc":          bson.M{"k": nil, "arr": bson.A{int32(1), int32(2)}},
-			"id_nested_deep":        bson.M{},
-			"id_decimal128":         mustDecimal128("-987.654"),
-			"id_binary":             primitive.Binary{Subtype: 0, Data: []byte("binary_upd")},
-			"id_array":              bson.A{int32(4), "five"},
-			"id_double_nan":         math.Inf(-1),
-			"id_double_inf":         math.NaN(),
-			"excludedColumn":        102,
-			"includedColumn":        int32(202),
-		},
+	set := bson.M{}
+	for field, override := range mongodbUpdateOverrides {
+		set[field] = override.source
 	}
+	set["name_varchar"] = updatedName
+	update := bson.M{"$set": set}
 	_, err := collection.UpdateOne(ctx, filter, update)
 	require.NoError(t, err, "Failed to update document")
 }
@@ -336,23 +316,19 @@ func updateCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Coll
 func insertTestData(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
 	t.Helper()
 	for i := 1; i <= 5; i++ {
-		_, err := collection.InsertOne(ctx, mongodbDocument(i, bson.M{"name_varchar": varcharName}))
+		overrides := bson.M{"name_varchar": varcharName}
+		document := mongodbDocument(i, overrides)
+		_, err := collection.InsertOne(ctx, document)
 		require.NoError(t, err, "Failed to insert test data row %d", i)
 	}
 }
 
 // insertFilteredSeedDocument inserts the seeded document the filter drops, so it is not synced into the destination:
-// the standard document with a timestamp before the filter's bound and a double above it.
+// the standard document with the overrides of mongodbFilteredSeedOverrides.
 func insertFilteredSeedDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
 	t.Helper()
-	_, err := collection.InsertOne(ctx, mongodbDocument(999, bson.M{
-		"id_cursor":      -1,
-		"id_bigint":      int64(111111111111111),
-		"id_int":         int32(0),
-		"id_timestamp":   time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC),
-		"id_double":      float64(500234.123),
-		"excludedColumn": 200,
-	}))
+	document, _ := mongodbOverriddenDocument(999, mongodbFilteredSeedOverrides)
+	_, err := collection.InsertOne(ctx, document)
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
@@ -365,6 +341,112 @@ func mongodbDocument(id int, overrides bson.M) bson.M {
 	document["id_cursor"] = id
 	maps.Copy(document, overrides)
 	return document
+}
+
+// mongodbOverride is one field of a document that differs from the standard document, on both sides: the value the
+// source document holds and the value the destination returns for it. A nil expected value leaves the field
+// unchecked; mongodbNull expects NULL in the destination.
+type mongodbOverride struct {
+	source   any
+	expected any
+}
+
+// mongodbNullValue is the type of mongodbNull.
+type mongodbNullValue struct{}
+
+// mongodbNull is the expected value of an override whose field the destination holds as NULL. A nil expected value
+// cannot say that, because it leaves the field unchecked.
+var mongodbNull = mongodbNullValue{}
+
+// mongodbOverriddenDocument is the standard document id with overrides on top, on both sides: the source document
+// (mongodbDocument) and the expected row (ExpectedMongoData). The standard document is the one base; a document that
+// differs from it names only the fields it changes. The expected row names a field by its destination column
+// (testutils.Reformat: includedColumn lands as includedcolumn). overrides is only read.
+func mongodbOverriddenDocument(id int, overrides map[string]mongodbOverride) (document bson.M, expected map[string]any) {
+	document = mongodbDocument(id, nil)
+	expected = maps.Clone(ExpectedMongoData)
+	for field, override := range overrides {
+		document[field] = override.source
+		column := testutils.Reformat(field)
+		switch override.expected.(type) {
+		case nil:
+			delete(expected, column)
+		case mongodbNullValue:
+			expected[column] = nil
+		default:
+			expected[column] = override.expected
+		}
+	}
+	return document, expected
+}
+
+// mongodbFilteredInsertOverrides are the fields the filtered document of the insert step (document 999 of "insert")
+// overrides on the standard document, with the value the destination returns for each: a cursor below every other,
+// the fields a filter of the MongoDB suites reads, and the excluded column. Its timestamp is before the default
+// filter's bound and its double under it, so the timestamp condition alone drops the document.
+var mongodbFilteredInsertOverrides = map[string]mongodbOverride{
+	"id_cursor":      {source: -1},
+	"id_bigint":      {source: int64(111111111111111), expected: int64(111111111111111)},
+	"id_int":         {source: int32(0), expected: int32(0)},
+	"id_timestamp":   {source: time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC), expected: arrow.Timestamp(time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC).UnixMicro())},
+	"id_double":      {source: float64(50.123), expected: float64(50.123)},
+	"excludedColumn": {source: 200},
+}
+
+// mongodbFilteredSeedOverrides are the fields the filtered document of the add step (document 999 of "add") overrides
+// on the standard document: a cursor below every other, a timestamp before the default filter's bound, a double above
+// it, and the excluded column. No suite syncs this document, so no value is checked.
+var mongodbFilteredSeedOverrides = map[string]mongodbOverride{
+	"id_cursor":      {source: -1},
+	"id_bigint":      {source: int64(111111111111111)},
+	"id_int":         {source: int32(0)},
+	"id_timestamp":   {source: time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC)},
+	"id_double":      {source: float64(500234.123)},
+	"excludedColumn": {source: 200},
+}
+
+// mongodbUpdateOverrides are the fields the update step ("update" and "cdc_update") sets on document 1, with the value
+// the destination returns for each: every field of the standard document changes, the excluded column too, and
+// includedColumn is new. updateCDCDocument sets name_varchar to its own argument.
+var mongodbUpdateOverrides = map[string]mongodbOverride{
+	"id_bigint":             {source: int64(987654321098765), expected: int64(987654321098765)},
+	"id_int":                {source: int64(200), expected: int64(200)},
+	"id_timestamp":          {source: time.Date(2024, 7, 1, 15, 30, 0, 0, time.UTC), expected: arrow.Timestamp(time.Date(2024, 7, 1, 15, 30, 0, 0, time.UTC).UnixMicro())},
+	"id_double":             {source: float64(202.456), expected: float64(202.456)},
+	"id_bool":               {source: false, expected: false},
+	"id_cursor":             {source: nil},
+	"created_timestamp":     {source: primitive.Timestamp{T: uint32(1754905699), I: 1}, expected: int32(1754905699)},
+	"id_nil":                {source: nil},
+	"id_regex":              {source: primitive.Regex{Pattern: "updated.*", Options: "i"}, expected: `{"Pattern":"updated.*","Options":"i"}`},
+	"id_nested":             {source: nestedDoc, expected: `{"nested_int":42,"nested_string":"nested_value","nested_timestamp":"2023-01-01T12:00:00Z"}`},
+	"id_minkey":             {source: primitive.MinKey{}, expected: `{}`},
+	"id_maxkey":             {source: primitive.MaxKey{}, expected: `{}`},
+	"name_varchar":          {source: "updated varchar", expected: "updated varchar"},
+	"id_int32_edge":         {source: int32(2147483647), expected: int32(2147483647)},
+	"id_int64_edge":         {source: int64(9223372036854775807), expected: int64(9223372036854775807)},
+	"id_double_max":         {source: float64(-1.7976931348623157e308), expected: float64(-1.7976931348623157e308)},
+	"id_double_tiny":        {source: float64(-5e-324), expected: float64(-5e-324)},
+	"id_double_negzero":     {source: float64(0), expected: float64(0)},
+	"id_string_empty":       {source: nil, expected: mongodbNull},
+	"id_string_special":     {source: "", expected: ""},
+	"id_string_long":        {source: "short", expected: "short"},
+	"id_date_edge":          {source: time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC), expected: arrow.Timestamp(time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC).UnixMicro())},
+	"id_date_preepoch":      {source: time.Date(1969, 12, 31, 23, 59, 59, 999000000, time.UTC), expected: arrow.Timestamp(time.Date(1969, 12, 31, 23, 59, 59, 999000000, time.UTC).UnixMicro())},
+	"id_val_to_null":        {source: nil, expected: mongodbNull},
+	"id_val_to_null_string": {source: nil, expected: mongodbNull},
+	"id_val_to_null_double": {source: nil, expected: mongodbNull},
+	"id_val_to_null_date":   {source: nil, expected: mongodbNull},
+	"id_null_stay":          {source: nil, expected: mongodbNull},
+	"id_empty_doc":          {source: bson.M{"k": nil, "arr": bson.A{int32(1), int32(2)}}, expected: `{"arr":[1,2],"k":null}`},
+	"id_nested_deep":        {source: bson.M{}, expected: `{}`},
+	"id_decimal128":         {source: mustDecimal128("-987.654"), expected: "-987.654"},
+	"id_binary":             {source: primitive.Binary{Subtype: 0, Data: []byte("binary_upd")}, expected: "62696e6172795f757064"},
+	"id_array":              {source: bson.A{int32(4), "five"}, expected: `[4,"five"]`},
+	// the source values cross over (-Inf into id_double_nan, NaN into id_double_inf); both land as NULL
+	"id_double_nan":  {source: math.Inf(-1), expected: mongodbNull},
+	"id_double_inf":  {source: math.NaN(), expected: mongodbNull},
+	"excludedColumn": {source: 102},
+	"includedColumn": {source: int32(202), expected: int32(202)},
 }
 
 // mongodbRowKey is the field the expected rows are keyed by: the id every seeded and inserted document is
@@ -432,42 +514,12 @@ var ExpectedMongoData = map[string]interface{}{
 	"id_double_inf":         nil,
 }
 
-var ExpectedUpdatedData = map[string]interface{}{
-	"id_bigint":             int64(987654321098765),
-	"id_int":                int64(200),
-	"id_timestamp":          arrow.Timestamp(time.Date(2024, 7, 1, 15, 30, 0, 0, time.UTC).UnixNano() / int64(time.Microsecond)),
-	"id_double":             float64(202.456),
-	"id_bool":               false,
-	"created_timestamp":     int32(1754905699),
-	"id_regex":              `{"Pattern":"updated.*","Options":"i"}`,
-	"id_nested":             `{"nested_int":42,"nested_string":"nested_value","nested_timestamp":"2023-01-01T12:00:00Z"}`,
-	"id_minkey":             `{}`,
-	"id_maxkey":             `{}`,
-	"name_varchar":          "updated varchar",
-	"includedcolumn":        int32(202),
-	"id_int32_edge":         int32(2147483647),
-	"id_int64_edge":         int64(9223372036854775807),
-	"id_double_max":         float64(-1.7976931348623157e308),
-	"id_double_tiny":        float64(-5e-324),
-	"id_double_negzero":     float64(0),
-	"id_string_empty":       nil,
-	"id_string_special":     "",
-	"id_string_long":        "short",
-	"id_date_edge":          arrow.Timestamp(time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC).UnixMicro()),
-	"id_date_preepoch":      arrow.Timestamp(time.Date(1969, 12, 31, 23, 59, 59, 999000000, time.UTC).UnixMicro()),
-	"id_val_to_null":        nil,
-	"id_val_to_null_string": nil,
-	"id_val_to_null_double": nil,
-	"id_val_to_null_date":   nil,
-	"id_null_stay":          nil,
-	"id_empty_doc":          `{"arr":[1,2],"k":null}`,
-	"id_nested_deep":        `{}`,
-	"id_decimal128":         "-987.654",
-	"id_binary":             "62696e6172795f757064",
-	"id_array":              `[4,"five"]`,
-	"id_double_nan":         nil,
-	"id_double_inf":         nil,
-}
+// ExpectedUpdatedData is document 1 after the update step: the standard expected row with mongodbUpdateOverrides on
+// top.
+var ExpectedUpdatedData = func() map[string]any {
+	_, expected := mongodbOverriddenDocument(1, mongodbUpdateOverrides)
+	return expected
+}()
 
 var MongoToDestinationSchema = map[string]string{
 	"id_bigint":             "bigint",

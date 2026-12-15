@@ -32,6 +32,10 @@ type SyncStep struct {
 // kept table would hand the next step's verify the earlier step's rows too. KeepIcebergTables keeps them, for a
 // suite whose steps build on the rows and table properties earlier steps wrote (2PC recovery). A cdc or strict_cdc
 // run never drops between steps. Parquet always deletes its files before every step.
+//
+// UpdateType, when set, is the update_type ("pos" or "dv") every table's stream is selected with on the Iceberg
+// runs, so the run's updates and deletes go through positional deletes or deletion vectors instead of the
+// default equality deletes. Parquet has no update type and ignores it.
 type SyncRun struct {
 	Mode              string
 	SeedOp            string
@@ -39,6 +43,7 @@ type SyncRun struct {
 	ArrowOnly         bool
 	KeepIcebergTables bool
 	Parquet           []SyncStep
+	UpdateType        string
 }
 
 // icebergWriter is an Iceberg writer a run's Iceberg steps go through.
@@ -173,13 +178,14 @@ func (th *TestHandler) UpsertSteps(insertOpSymbol, updateOp string, tombstone bo
 // runSyncCases recreates the source and seeds it with seedOp, renders the catalog with each table's settings for
 // destination ("iceberg" or "parquet", see resetCatalog), sets every stream to syncMode (see updateStreamsConfig) and
 // runs steps in order against destination.
-// syncMode is cdc, strict_cdc or incremental.
+// syncMode is cdc, strict_cdc or incremental. updateType ("pos" or "dv"), when set, is written to every table's
+// stream after the catalog is rendered; empty keeps each table's own update type.
 //
 // Each step runs its PreSetup, evolves the schema before an "update" (unless the suite skips it), clears the
 // destination first when clearEachCase is set, syncs and verifies (as CDC under cdc and strict_cdc, except the
 // Full-Refresh step), and checks for duplicates when the step asks. A failed step stops the steps after it (see
 // scenarioState.runCase): each builds on the state the failed one never wrote.
-func (th *TestHandler) runSyncCases(ctx context.Context, t *testing.T, destination, seedOp, syncMode string, clearEachCase bool, steps []SyncStep) {
+func (th *TestHandler) runSyncCases(ctx context.Context, t *testing.T, destination, seedOp, syncMode, updateType string, clearEachCase bool, steps []SyncStep) {
 	require.NotEmpty(t, seedOp, "a %s run needs the operation that seeds the source", syncMode)
 	th.ExecuteQuery(ctx, t, th.TestConfig, "drop")
 	th.ExecuteQuery(ctx, t, th.TestConfig, "create")
@@ -189,6 +195,9 @@ func (th *TestHandler) runSyncCases(ctx context.Context, t *testing.T, destinati
 	}
 	th.resetCatalog(t, destination)
 	require.NoError(t, th.updateStreamsConfig(syncMode), "failed to set sync mode %s in the catalog", syncMode)
+	if updateType != "" {
+		require.NoError(t, th.setUpdateTypes(updateType), "failed to set update type %s in the catalog", updateType)
+	}
 	isCDC := syncMode != "incremental"
 
 	scenario := th.newScenario()
