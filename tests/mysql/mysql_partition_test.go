@@ -1,9 +1,6 @@
 package mysql
 
 import (
-	"context"
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +9,6 @@ import (
 	"github.com/datazip-inc/olake/tests/testutils/constants"
 	"github.com/datazip-inc/olake/tests/testutils/integration"
 	"github.com/datazip-inc/olake/tests/testutils/require"
-	"github.com/jmoiron/sqlx"
 )
 
 // The MySQL partition suite syncs three tables, t1 to t3, each with its own partition regexes, through the common
@@ -253,42 +249,6 @@ func mysqlPartitionExpectedRows(t *testing.T, settings testutils.StreamSettings)
 		_, expectedUpdate[key] = mysqlOverriddenRow(updateOverrides)
 	}
 	return expectedAdd, expectedUpdate
-}
-
-// movePartitionRows moves every seeded row of the table keyed by tableKey to the next seeded row's partitions
-// (mysqlPartitionMoveTarget): every partition column takes the target row's value, which is row 1's when the target
-// row does not override it (NULL when row 1 holds none). The moved row gets a cursor above every earlier one, so the
-// incremental sync reads it.
-func movePartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *testutils.TestConfig, tableKey string) {
-	t.Helper()
-	tableName := conf.TableName(tableKey)
-	settings := conf.Tables[tableKey].StreamSettings
-	rows := mysqlPartitionOverrides(t, settings)
-	columns := integration.PartitionSeedColumns(settings)
-	seedCols := filterSeedColumns(t, conf.SeedExcludedColumns)
-	rowOne := make(map[string]string, len(seedCols))
-	for _, col := range seedCols {
-		rowOne[col.name] = col.value
-	}
-	for i := range rows {
-		targetOverrides := mysqlPartitionMoveTarget(rows, i)
-		target, _ := mysqlOverriddenRow(targetOverrides)
-		assignments := []string{fmt.Sprintf("id_cursor = %d", integration.PartitionMovedCursor+i)}
-		for _, column := range columns {
-			value, ok := target[column]
-			if !ok {
-				value = rowOne[column]
-			}
-			if value == "" {
-				value = "NULL"
-			}
-			assignments = append(assignments, column+" = "+value)
-		}
-		query := fmt.Sprintf("UPDATE %s SET %s WHERE %s = %d", tableName, strings.Join(assignments, ", "), mysqlRowKey, integration.PartitionSeedID+i)
-		_, err := db.ExecContext(ctx, query)
-		require.NoErrorf(t, err, "failed to move partition row %d of %s", i, tableName)
-	}
-	t.Logf("Moved %d partition rows of %s to the next row's partitions", len(rows), tableName)
 }
 
 // mysqlPartitionConfig is the MySQL partition suite: the tables of mysqlPartitionCases, the standard ExecuteQuery and no

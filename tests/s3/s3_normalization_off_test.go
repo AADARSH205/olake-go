@@ -2,7 +2,6 @@ package s3
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -202,7 +201,7 @@ type s3NormalizationOffCase struct {
 // operation uploads (see setExpectedRows): "add" ids 1 to 6, "insert" 7 to 9 and "update" 10 to 12, with the updated
 // values.
 func s3NormalizationOffTables(variant S3TestVariant) map[string]*testutils.TableSpec {
-	off := false
+	normalizationOff := false
 	columns := s3NormalizationOffColumns[variant.DataFormat]
 	// the suite's tables: one partitioned, and the same table without a partition regex, whose rows land as the
 	// olake columns and "data" alone
@@ -228,7 +227,7 @@ func s3NormalizationOffTables(variant S3TestVariant) map[string]*testutils.Table
 			StreamSettings: testutils.StreamSettings{
 				CursorField:           S3CursorField,
 				ExcludedColumns:       []string{excludedColumn},
-				Normalization:         &off,
+				Normalization:         &normalizationOff,
 				IcebergPartitionRegex: offCase.icebergPartitionRegex,
 				ParquetPartitionRegex: offCase.parquetPartitionRegex,
 			},
@@ -237,39 +236,11 @@ func s3NormalizationOffTables(variant S3TestVariant) map[string]*testutils.Table
 	return tables
 }
 
-// executeS3NormalizationOffQuery uploads the suite's own files for "add", "insert" and "update", named and stamped as
-// the standard ones are (see seedFiles, insertFile and updateFile), and passes every other operation to the variant's
-// standard ExecuteQuery.
-func executeS3NormalizationOffQuery(variant S3TestVariant) testutils.ExecuteQueryFn {
-	standard := ExecuteQueryFactory(variant)
-	return func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
-		t.Helper()
-		if operation != "add" && operation != "insert" && operation != "update" {
-			standard(ctx, t, conf, operation)
-			return
-		}
-		src := variant.source(t, conf)
-		for _, tableKey := range conf.TableKeys(t) {
-			prefix := src.prefix + "/" + conf.TableName(tableKey) + "/"
-			excluded := conf.SeedExcludedColumns
-			switch operation {
-			case "add":
-				variant.putFile(ctx, t, src, prefix, "seed_1", variant.normalizationOffFile, 1, seedValues, false, false, excluded)
-				variant.putFile(ctx, t, src, prefix, "seed_2", variant.normalizationOffFile, 4, seedValues, variant.Gzipped, false, excluded)
-			case "insert":
-				variant.putFile(ctx, t, src, prefix, "insert_1", variant.normalizationOffFile, 7, seedValues, false, true, excluded)
-			default:
-				variant.putFile(ctx, t, src, prefix, "update_1", variant.normalizationOffFile, 10, updatedValues, false, true, excluded)
-			}
-		}
-	}
-}
-
-// s3NormalizationOffConfig is the S3 normalization off suite of one variant: its two tables, its own ExecuteQuery and
-// no schema evolution (its update file carries no new column).
+// s3NormalizationOffConfig is the S3 normalization off suite of one variant: its two tables, the variant's standard
+// ExecuteQuery (its executeTableQuery uploads normalizationOffFile for a table with normalization off) and no schema
+// evolution (its update file carries no new column).
 func s3NormalizationOffConfig(t *testing.T, variant S3TestVariant) *integration.TestHandler {
 	config := s3TestConfig(t, variant)
-	config.SetExecuteQuery(executeS3NormalizationOffQuery(variant))
 	config.SkipSchemaEvolution = true
 	cfg := integration.NewHandler(t, config, s3NormalizationOffTables(variant))
 	cfg.TypeMapping = S3TypeMapping

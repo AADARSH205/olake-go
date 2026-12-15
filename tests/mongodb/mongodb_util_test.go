@@ -172,6 +172,12 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		insertTestData(ctx, t, collection, "varchar_val")
 		return
 
+	case mongodbNormalizationOffAddOp:
+		// the normalization off suite's seed: "add_unfiltered", then the document without the partition fields
+		insertTestData(ctx, t, collection, "varchar_val")
+		insertMissingFieldDocument(ctx, t, collection)
+		return
+
 	// The partition suite's operations (see integration.PartitionAddOp): the standard documents without the document
 	// the filter drops (no filter applies there), then one seeded document per partition field, the move of every
 	// seeded document to another partition, and the delete of the first seeded document.
@@ -221,6 +227,55 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		_, err := collection.DeleteOne(ctx, filter)
 		require.NoError(t, err, "Failed to delete document")
 	}
+}
+
+// insertMissingFieldDocument inserts document mongodbNormalizationOffMissingID into collection: a standard document
+// without id_val_to_null and excludedColumn, two fields the partitioned table partitions on (mongodbNormalizationOffAddOp,
+// run by ExecuteTableQuery).
+func insertMissingFieldDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
+	t.Helper()
+	document := mongodbDocument(mongodbNormalizationOffMissingID, bson.M{"id_cursor": 0})
+	delete(document, "id_val_to_null")
+	delete(document, "excludedColumn")
+	_, err := collection.InsertOne(ctx, document)
+	require.NoErrorf(t, err, "failed to insert document %d into %s", mongodbNormalizationOffMissingID, collection.Name())
+}
+
+// insertPartitionDocuments writes the seeded documents of a table: for each, document 1 with its own id and its
+// field set to its seeded value.
+func insertPartitionDocuments(ctx context.Context, t *testing.T, collection *mongo.Collection, settings testutils.StreamSettings) {
+	t.Helper()
+	rows := mongodbPartitionOverrides(t, settings)
+	for i, overrides := range rows {
+		document, _ := mongodbOverriddenDocument(1, overrides)
+		document[mongodbRowKey] = integration.PartitionSeedID + i
+		_, err := collection.InsertOne(ctx, document)
+		require.NoErrorf(t, err, "failed to insert seeded document %d into %s", integration.PartitionSeedID+i, collection.Name())
+	}
+	t.Logf("Seeded %d partition documents into %s", len(rows), collection.Name())
+}
+
+// movePartitionDocuments moves every seeded document of a table to the next seeded document's partitions
+// (mongodbPartitionMoveTarget): every partition field takes the target document's value, which is document 1's when
+// the target does not override it. The moved document gets a cursor above every earlier one, so the incremental sync
+// reads it.
+func movePartitionDocuments(ctx context.Context, t *testing.T, collection *mongo.Collection, settings testutils.StreamSettings) {
+	t.Helper()
+	rows := mongodbPartitionOverrides(t, settings)
+	fields := integration.PartitionSeedColumns(settings)
+	for i := range rows {
+		targetOverrides := mongodbPartitionMoveTarget(rows, i)
+		target, _ := mongodbOverriddenDocument(1, targetOverrides)
+		set := bson.M{"id_cursor": integration.PartitionMovedCursor + i}
+		for _, field := range fields {
+			set[field] = target[field]
+		}
+		filter := bson.M{mongodbRowKey: integration.PartitionSeedID + i}
+		update := bson.M{"$set": set}
+		_, err := collection.UpdateOne(ctx, filter, update)
+		require.NoErrorf(t, err, "failed to move document %d of %s", integration.PartitionSeedID+i, collection.Name())
+	}
+	t.Logf("Moved %d partition documents of %s to the next document's partitions", len(rows), collection.Name())
 }
 
 // seedDocument is the document every seeded row starts from; callers set the per-row fields, and

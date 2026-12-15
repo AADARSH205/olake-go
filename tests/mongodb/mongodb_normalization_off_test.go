@@ -1,14 +1,12 @@
 package mongodb
 
 import (
-	"context"
 	"testing"
 
 	"github.com/datazip-inc/olake/tests/testutils"
 	"github.com/datazip-inc/olake/tests/testutils/constants"
 	"github.com/datazip-inc/olake/tests/testutils/integration"
 	"github.com/datazip-inc/olake/tests/testutils/require"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 // The MongoDB normalization off suite syncs one collection per case, all in one catalog, with normalization off
@@ -77,9 +75,9 @@ var mongodbNormalizationOffCases = []mongodbNormalizationOffCase{
 func mongodbNormalizationOffTables() map[string]*testutils.TableSpec {
 	tables := make(map[string]*testutils.TableSpec, len(mongodbNormalizationOffCases))
 	for _, offCase := range mongodbNormalizationOffCases {
-		off := false
+		normalizationOff := false
 		settings := mongodbStreamSettings()
-		settings.Normalization = &off
+		settings.Normalization = &normalizationOff
 		settings.FilterConfig = ""
 		settings.IcebergPartitionRegex = offCase.icebergPartitionRegex
 		settings.ParquetPartitionRegex = offCase.parquetPartitionRegex
@@ -99,33 +97,10 @@ func mongodbNormalizationOffTables() map[string]*testutils.TableSpec {
 	return tables
 }
 
-// executeMongodbNormalizationOffQuery runs the suite's own mongodbNormalizationOffAddOp on every table, and passes
-// any other operation to the standard ExecuteQuery.
-func executeMongodbNormalizationOffQuery(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
-	t.Helper()
-	if operation != mongodbNormalizationOffAddOp {
-		ExecuteQuery(ctx, t, conf, operation)
-		return
-	}
-	ExecuteQuery(ctx, t, conf, "add_unfiltered")
-
-	client := connectMongo(ctx, t, conf)
-	defer disconnectMongo(ctx, t, client)
-	db := client.Database(conf.SourceBaseConfig.String("database"))
-	for _, tableKey := range conf.TableKeys(t) {
-		collection := db.Collection(conf.TableName(tableKey))
-		document := mongodbDocument(mongodbNormalizationOffMissingID, bson.M{"id_cursor": 0})
-		delete(document, "id_val_to_null")
-		delete(document, "excludedColumn")
-		_, err := collection.InsertOne(ctx, document)
-		require.NoErrorf(t, err, "failed to insert document %d into %s", mongodbNormalizationOffMissingID, collection.Name())
-	}
-}
-
 // mongodbNormalizationOffConfig is the MongoDB normalization off suite: one table per case, all in one catalog, and
-// its own ExecuteQuery.
+// the standard ExecuteQuery (its ExecuteTableQuery runs mongodbNormalizationOffAddOp).
 func mongodbNormalizationOffConfig(t *testing.T) *integration.TestHandler {
-	conf, err := testutils.NewTestConfig(t, constants.MongoDB, "olake_mongodb_test", executeMongodbNormalizationOffQuery)
+	conf, err := testutils.NewTestConfig(t, constants.MongoDB, "olake_mongodb_test", ExecuteQuery)
 	require.NoError(t, err, "failed to build the test config")
 	conf.SkipSchemaEvolution = true
 	cfg := integration.NewHandler(t, conf, mongodbNormalizationOffTables())

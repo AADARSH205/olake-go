@@ -1,10 +1,7 @@
 package mongodb
 
 import (
-	"context"
-	"fmt"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +10,6 @@ import (
 	"github.com/datazip-inc/olake/tests/testutils/constants"
 	"github.com/datazip-inc/olake/tests/testutils/integration"
 	"github.com/datazip-inc/olake/tests/testutils/require"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 // The MongoDB partition suite syncs three collections, t1 to t3, each with its own partition regexes, through the
@@ -236,70 +230,6 @@ func mongodbPartitionExpectedRows(t *testing.T, settings testutils.StreamSetting
 		_, expectedUpdate[key] = mongodbOverriddenDocument(1, updateOverrides)
 	}
 	return expectedAdd, expectedUpdate
-}
-
-// insertPartitionDocuments writes the seeded documents of a table: for each, document 1 with its own id and its
-// field set to its seeded value.
-func insertPartitionDocuments(ctx context.Context, t *testing.T, collection *mongo.Collection, settings testutils.StreamSettings) {
-	t.Helper()
-	rows := mongodbPartitionOverrides(t, settings)
-	for i, overrides := range rows {
-		document, _ := mongodbOverriddenDocument(1, overrides)
-		document[mongodbRowKey] = integration.PartitionSeedID + i
-		_, err := collection.InsertOne(ctx, document)
-		require.NoErrorf(t, err, "failed to insert seeded document %d into %s", integration.PartitionSeedID+i, collection.Name())
-	}
-	t.Logf("Seeded %d partition documents into %s", len(rows), collection.Name())
-}
-
-// movePartitionDocuments moves every seeded document of a table to the next seeded document's partitions
-// (mongodbPartitionMoveTarget): every partition field takes the target document's value, which is document 1's when
-// the target does not override it. The moved document gets a cursor above every earlier one, so the incremental sync
-// reads it.
-func movePartitionDocuments(ctx context.Context, t *testing.T, collection *mongo.Collection, settings testutils.StreamSettings) {
-	t.Helper()
-	rows := mongodbPartitionOverrides(t, settings)
-	fields := integration.PartitionSeedColumns(settings)
-	for i := range rows {
-		targetOverrides := mongodbPartitionMoveTarget(rows, i)
-		target, _ := mongodbOverriddenDocument(1, targetOverrides)
-		set := bson.M{"id_cursor": integration.PartitionMovedCursor + i}
-		for _, field := range fields {
-			set[field] = target[field]
-		}
-		filter := bson.M{mongodbRowKey: integration.PartitionSeedID + i}
-		update := bson.M{"$set": set}
-		_, err := collection.UpdateOne(ctx, filter, update)
-		require.NoErrorf(t, err, "failed to move document %d of %s", integration.PartitionSeedID+i, collection.Name())
-	}
-	t.Logf("Moved %d partition documents of %s to the next document's partitions", len(rows), collection.Name())
-}
-
-// connectMongo connects to the suite's source the way ExecuteQuery does. The caller disconnects the client.
-func connectMongo(ctx context.Context, t *testing.T, conf *testutils.TestConfig) *mongo.Client {
-	t.Helper()
-	// directConnection because the replica set advertises its member as host.docker.internal,
-	// which only the driver's container resolves; the harness dials the published port directly.
-	config := conf.SourceBaseConfig
-	connStr := fmt.Sprintf(
-		"mongodb://%s:%s@%s/?authSource=%s&readPreference=%s&directConnection=true",
-		config.String("username"),
-		config.String("password"),
-		strings.Join(config.Hosts("hosts"), ","),
-		config.String("authdb"),
-		config.String("read_preference"),
-	)
-	client, err := mongo.Connect(ctx, options.Client().ApplyURI(connStr))
-	require.NoError(t, err, "failed to connect to mongodb at %s", strings.Join(config.Hosts("hosts"), ","))
-	return client
-}
-
-// disconnectMongo disconnects a client of connectMongo, and only logs a failure.
-func disconnectMongo(ctx context.Context, t *testing.T, client *mongo.Client) {
-	t.Helper()
-	if err := client.Disconnect(ctx); err != nil {
-		t.Logf("warning: failed to disconnect from MongoDB: %v", err)
-	}
 }
 
 // mongodbPartitionConfig is the MongoDB partition suite: the tables of mongodbPartitionCases, the standard

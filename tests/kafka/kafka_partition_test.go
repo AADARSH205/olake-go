@@ -364,8 +364,6 @@ type kafkaPartitionFormat struct {
 	// catalogFields are the fields the catalog template does not have, added to every table before the first sync of
 	// every run.
 	catalogFields map[string][]string
-	// executeQuery is the format's standard ExecuteQuery, which runs every other operation.
-	executeQuery testutils.ExecuteQueryFn
 	// writeMessages writes the messages of a partition operation to the topic of partitionCase, each a copy of the
 	// base message.
 	writeMessages func(ctx context.Context, t *testing.T, topic string, partitionCase kafkaPartitionCase, messages []kafkaMessage)
@@ -379,7 +377,6 @@ var kafkaPartitionFormats = []kafkaPartitionFormat{
 		seed:              kafkaJSONPartitionSeed,
 		expected:          ExpectedKafkaJSONData,
 		destinationSchema: KafkaToDestinationJSONSchema,
-		executeQuery:      ExecuteQueryJSON,
 		writeMessages:     writeKafkaJSONPartitionMessages,
 	},
 	{
@@ -390,7 +387,6 @@ var kafkaPartitionFormats = []kafkaPartitionFormat{
 		expected:          kafkaAvroPartitionExpected,
 		destinationSchema: kafkaAvroPartitionDestinationSchema,
 		catalogFields:     kafkaAvroPartitionFields,
-		executeQuery:      ExecuteQueryAvro,
 		writeMessages:     writeKafkaAvroPartitionMessages,
 	},
 }
@@ -453,43 +449,47 @@ func kafkaPartitionTables(t *testing.T, format kafkaPartitionFormat) map[string]
 	return tables
 }
 
-// executeKafkaPartitionQuery runs the partition suite's own operations on every topic, and passes any other
-// operation to the format's standard ExecuteQuery.
-func executeKafkaPartitionQuery(ctx context.Context, t *testing.T, conf *testutils.TestConfig, format kafkaPartitionFormat, operation string) {
+// kafkaPartitionFormatOf is the partition suite's format of dataFormat ("json" or "avro").
+func kafkaPartitionFormatOf(t *testing.T, dataFormat string) kafkaPartitionFormat {
 	t.Helper()
-	switch operation {
-	case integration.PartitionAddOp, integration.PartitionUpdateOp, kafkaPartitionUpsertUpdateOp:
-	default:
-		format.executeQuery(ctx, t, conf, operation)
-		return
-	}
-
-	for _, tableKey := range conf.TableKeys(t) {
-		partitionCase := format.caseOf(t, tableKey)
-		seed := partitionCase.seed(format)
-		rows := integration.PartitionRows(t, conf.Tables[tableKey].StreamSettings, seed)
-		var messages []kafkaMessage
-		switch operation {
-		case integration.PartitionAddOp:
-			baseFields := kafkaRowSources(partitionCase.baseFields)
-			messages = append(messages, kafkaMessage{id: kafkaPartitionBaseID, partition: 0, fields: baseFields})
-			for i, row := range rows {
-				fields := kafkaRowSources(partitionCase.baseFields)
-				maps.Copy(fields, kafkaRowSources(row))
-				messages = append(messages, kafkaMessage{id: integration.PartitionSeedID + i, partition: kafkaPartitionOf(i), fields: fields})
-			}
-		default:
-			firstID := testutils.Ternary(operation == integration.PartitionUpdateOp, integration.PartitionMovedCursor, integration.PartitionSeedID).(int)
-			for i := range rows {
-				target := integration.PartitionMoveTarget(rows, i)
-				fields := kafkaRowSources(partitionCase.baseFields)
-				maps.Copy(fields, kafkaRowSources(target))
-				messages = append(messages, kafkaMessage{id: firstID + i, partition: kafkaPartitionOf(i), fields: fields})
-			}
+	for _, format := range kafkaPartitionFormats {
+		if format.dataFormat == dataFormat {
+			return format
 		}
-		topic := conf.TableName(tableKey)
-		format.writeMessages(ctx, t, topic, partitionCase, messages)
 	}
+	require.Truef(t, false, "the partition suite has no format %q", dataFormat)
+	return kafkaPartitionFormat{}
+}
+
+// topicQuery runs one of the partition suite's own operations (integration.PartitionAddOp,
+// integration.PartitionUpdateOp, kafkaPartitionUpsertUpdateOp) on the topic keyed by tableKey. The format's standard
+// ExecuteTableQuery calls it (kafka_util_test.go).
+func (format kafkaPartitionFormat) topicQuery(ctx context.Context, t *testing.T, conf *testutils.TestConfig, tableKey, operation string) {
+	t.Helper()
+	partitionCase := format.caseOf(t, tableKey)
+	seed := partitionCase.seed(format)
+	rows := integration.PartitionRows(t, conf.Tables[tableKey].StreamSettings, seed)
+	var messages []kafkaMessage
+	switch operation {
+	case integration.PartitionAddOp:
+		baseFields := kafkaRowSources(partitionCase.baseFields)
+		messages = append(messages, kafkaMessage{id: kafkaPartitionBaseID, partition: 0, fields: baseFields})
+		for i, row := range rows {
+			fields := kafkaRowSources(partitionCase.baseFields)
+			maps.Copy(fields, kafkaRowSources(row))
+			messages = append(messages, kafkaMessage{id: integration.PartitionSeedID + i, partition: kafkaPartitionOf(i), fields: fields})
+		}
+	default:
+		firstID := testutils.Ternary(operation == integration.PartitionUpdateOp, integration.PartitionMovedCursor, integration.PartitionSeedID).(int)
+		for i := range rows {
+			target := integration.PartitionMoveTarget(rows, i)
+			fields := kafkaRowSources(partitionCase.baseFields)
+			maps.Copy(fields, kafkaRowSources(target))
+			messages = append(messages, kafkaMessage{id: firstID + i, partition: kafkaPartitionOf(i), fields: fields})
+		}
+	}
+	topic := conf.TableName(tableKey)
+	format.writeMessages(ctx, t, topic, partitionCase, messages)
 }
 
 // writeKafkaRecords writes records to topic in order, each to its own Kafka partition, on the broker.
@@ -663,13 +663,10 @@ func kafkaStrictCDCSteps(cfg *integration.TestHandler, seedOp, updateOp, updateO
 	}
 }
 
-// kafkaPartitionConfig is the Kafka partition suite of format: the tables of its cases, its own ExecuteQuery and no
-// schema evolution (the update step only moves rows).
+// kafkaPartitionConfig is the Kafka partition suite of format: the tables of its cases, the format's standard ExecuteQuery
+// (its ExecuteTableQuery runs the partition operations, see topicQuery) and no schema evolution (the update step only moves rows).
 func kafkaPartitionConfig(t *testing.T, format kafkaPartitionFormat) *integration.TestHandler {
-	executeQuery := func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
-		executeKafkaPartitionQuery(ctx, t, conf, format, operation)
-	}
-	conf, err := testutils.NewTestConfig(t, constants.Kafka, "topics", executeQuery, testutils.WithDataFormat(format.dataFormat))
+	conf, err := testutils.NewTestConfig(t, constants.Kafka, "topics", kafkaExecuteQuery(format.dataFormat), testutils.WithDataFormat(format.dataFormat))
 	require.NoError(t, err, "failed to build the test config")
 	conf.SkipSchemaEvolution = true
 	cfg := integration.NewHandler(t, conf, kafkaPartitionTables(t, format))

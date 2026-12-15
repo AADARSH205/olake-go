@@ -37,7 +37,7 @@ type mysqlNormalizationOffCase struct {
 // mysqlNormalizationOffTables builds the suite's two tables: normalization off, no filter, its regexes, and the rows
 // each operation writes, the filtered rows 998 and 999 included.
 func mysqlNormalizationOffTables() map[string]*testutils.TableSpec {
-	off := false
+	normalizationOff := false
 	standardRows := testutils.RowsOf(ExpectedMySQLData, testutils.Keys(1, 5))
 	filteredRow := testutils.RowsOf(ExpectedFilteredData, []any{998})
 	expectedAdd := standardRows.Merge(filteredRow)
@@ -69,7 +69,7 @@ func mysqlNormalizationOffTables() map[string]*testutils.TableSpec {
 			},
 			StreamSettings: testutils.StreamSettings{
 				CursorField:           "id_cursor:id_smallint",
-				Normalization:         &off,
+				Normalization:         &normalizationOff,
 				IcebergPartitionRegex: offCase.icebergPartitionRegex,
 				ParquetPartitionRegex: offCase.parquetPartitionRegex,
 			},

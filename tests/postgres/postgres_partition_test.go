@@ -1,10 +1,7 @@
 package postgres
 
 import (
-	"context"
-	"fmt"
 	"math"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +10,6 @@ import (
 	"github.com/datazip-inc/olake/tests/testutils/constants"
 	"github.com/datazip-inc/olake/tests/testutils/integration"
 	"github.com/datazip-inc/olake/tests/testutils/require"
-	"github.com/jmoiron/sqlx"
 )
 
 // The Postgres partition suite syncs three tables, t1 to t3, each with its own partition regexes, through the common
@@ -234,30 +230,6 @@ func postgresPartitionExpectedRows(t *testing.T, settings testutils.StreamSettin
 		_, expectedUpdate[key] = postgresOverriddenRow(updateOverrides)
 	}
 	return expectedAdd, expectedUpdate
-}
-
-// movePartitionRows moves every seeded row of the table keyed by tableKey to the next seeded row's partitions
-// (postgresPartitionMoveTarget): every partition column takes the target row's value, which is row 1's when the
-// target row does not override it. The moved row gets a cursor above every earlier one, so the incremental sync reads
-// it.
-func movePartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *testutils.TestConfig, tableKey string) {
-	t.Helper()
-	tableName := conf.TableName(tableKey)
-	settings := conf.Tables[tableKey].StreamSettings
-	rows := postgresPartitionOverrides(t, settings)
-	columns := integration.PartitionSeedColumns(settings)
-	for i := range rows {
-		targetOverrides := postgresPartitionMoveTarget(rows, i)
-		target, _ := postgresOverriddenRow(targetOverrides)
-		assignments := []string{fmt.Sprintf("col_cursor = %d", integration.PartitionMovedCursor+i)}
-		for _, column := range columns {
-			assignments = append(assignments, column+" = "+target[column])
-		}
-		query := fmt.Sprintf("UPDATE %s SET %s WHERE %s = %d", tableName, strings.Join(assignments, ", "), postgresRowKey, integration.PartitionSeedID+i)
-		_, err := db.ExecContext(ctx, query)
-		require.NoErrorf(t, err, "failed to move partition row %d of %s", i, tableName)
-	}
-	t.Logf("Moved %d partition rows of %s to the next row's partitions", len(rows), tableName)
 }
 
 // postgresPartitionConfig is the Postgres partition suite: the tables of postgresPartitionCases, the standard

@@ -462,8 +462,8 @@ func insertTestData(ctx context.Context, t *testing.T, db *sqlx.DB, tableName, v
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
-// insertPartitionRows inserts the seeded rows of the table keyed by tableKey (postgresPartitionOverrides in postgres_partition_test.go): row 1
-// under the seeded id, with the row's overrides on top.
+// insertPartitionRows inserts the seeded rows of the table keyed by tableKey (postgresPartitionOverrides in
+// postgres_partition_test.go): row 1 under the seeded id, with the row's overrides on top.
 func insertPartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *testutils.TestConfig, tableKey string) {
 	t.Helper()
 	tableName := conf.TableName(tableKey)
@@ -476,6 +476,29 @@ func insertPartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *t
 		require.NoErrorf(t, err, "failed to seed partition row %d into %s", i, tableName)
 	}
 	t.Logf("Seeded %d partition rows into %s", len(rows), tableName)
+}
+
+// movePartitionRows moves every seeded row of the table keyed by tableKey to the next seeded row's partitions
+// (postgresPartitionMoveTarget): every partition column takes the target row's value, which is row 1's when the target
+// row does not override it. The moved row gets a cursor above every earlier one, so the incremental sync reads it.
+func movePartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *testutils.TestConfig, tableKey string) {
+	t.Helper()
+	tableName := conf.TableName(tableKey)
+	settings := conf.Tables[tableKey].StreamSettings
+	rows := postgresPartitionOverrides(t, settings)
+	columns := integration.PartitionSeedColumns(settings)
+	for i := range rows {
+		targetOverrides := postgresPartitionMoveTarget(rows, i)
+		target, _ := postgresOverriddenRow(targetOverrides)
+		assignments := []string{fmt.Sprintf("col_cursor = %d", integration.PartitionMovedCursor+i)}
+		for _, column := range columns {
+			assignments = append(assignments, column+" = "+target[column])
+		}
+		query := fmt.Sprintf("UPDATE %s SET %s WHERE %s = %d", tableName, strings.Join(assignments, ", "), postgresRowKey, integration.PartitionSeedID+i)
+		_, err := db.ExecContext(ctx, query)
+		require.NoErrorf(t, err, "failed to move partition row %d of %s", i, tableName)
+	}
+	t.Logf("Moved %d partition rows of %s to the next row's partitions", len(rows), tableName)
 }
 
 // postgresSeedColumn is one column of the rows the Postgres suites insert, with its SQL literal in standard row 1. A

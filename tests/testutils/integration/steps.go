@@ -11,7 +11,8 @@ import (
 // SyncStep is one sync of a suite's step list: the source operation that runs before it (none when empty), whether
 // it resumes from the last state, the op type its rows carry, and each table's expected rows, keyed by table key (nil
 // for a delete). PreSetup runs on the host before the step. VerifyNoDuplicates asserts COUNT(*) equals COUNT(DISTINCT
-// _olake_id) after the sync, and ExpectedRowCount, when above 0, asserts COUNT(DISTINCT _olake_id) for OpSymbol.
+// _olake_id) after the sync, and ExpectedRowCount, when above 0, asserts COUNT(DISTINCT _olake_id) for OpSymbol;
+// both query the Iceberg tables, so a Parquet run skips them.
 type SyncStep struct {
 	Name               string
 	Operation          string
@@ -238,7 +239,7 @@ func (th *TestHandler) runSyncCases(ctx context.Context, t *testing.T, destinati
 				t.Fatalf("%s test failed: %v", tc.Name, err)
 			}
 
-			if tc.VerifyNoDuplicates {
+			if tc.VerifyNoDuplicates && destination != "parquet" {
 				VerifyIcebergTablesNoDuplicates(ctx, t, scenario.activeTableNames(), th.DestinationDB, tc.OpSymbol, tc.ExpectedRowCount)
 			}
 		}) {

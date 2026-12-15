@@ -37,7 +37,7 @@ type postgresNormalizationOffCase struct {
 // postgresNormalizationOffTables builds the suite's two tables: normalization off, no filter, its regexes, and the rows
 // each operation writes, the filtered rows 6 and 8 included.
 func postgresNormalizationOffTables() map[string]*testutils.TableSpec {
-	off := false
+	normalizationOff := false
 	standardRows := testutils.RowsOf(ExpectedPostgresData, testutils.Keys(1, 5))
 	filteredRow := testutils.RowsOf(ExpectedFilteredData, []any{6})
 	expectedAdd := standardRows.Merge(filteredRow)
@@ -70,7 +70,7 @@ func postgresNormalizationOffTables() map[string]*testutils.TableSpec {
 			StreamSettings: testutils.StreamSettings{
 				CursorField:           "col_cursor:col_int",
 				ExcludedColumns:       []string{"excludedcolumn"},
-				Normalization:         &off,
+				Normalization:         &normalizationOff,
 				IcebergPartitionRegex: normalizationoffCase.icebergPartitionRegex,
 				ParquetPartitionRegex: normalizationoffCase.parquetPartitionRegex,
 			},

@@ -77,8 +77,6 @@ type kafkaNormalizationOffFormat struct {
 	add      []kafkaMessage
 	update   []kafkaMessage
 	expected map[int]map[string]any
-	// executeQuery is the format's standard ExecuteQuery, which runs every other operation.
-	executeQuery testutils.ExecuteQueryFn
 	// writeMessages writes messages to topic, each a copy of the format's base message.
 	writeMessages func(ctx context.Context, t *testing.T, topic string, messages []kafkaMessage)
 }
@@ -115,7 +113,6 @@ var kafkaNormalizationOffFormats = []kafkaNormalizationOffFormat{
 			4: kafkaNormalizationOffRow(ExpectedKafkaJSONData, map[string]any{"status": nil, "string_value": nil, "int_val_to_null": nil}),
 			5: kafkaNormalizationOffRow(ExpectedKafkaJSONData, map[string]any{"status": "c", "timestamp_value": arrow.Timestamp(kafkaNormalizationOffTime.UnixMicro())}),
 		},
-		executeQuery: ExecuteQueryJSON,
 		writeMessages: func(ctx context.Context, t *testing.T, topic string, messages []kafkaMessage) {
 			writeKafkaJSONMessages(ctx, t, topic, jsonValue, messages)
 		},
@@ -139,7 +136,6 @@ var kafkaNormalizationOffFormats = []kafkaNormalizationOffFormat{
 			3: kafkaNormalizationOffRow(ExpectedKafkaAvroData, map[string]any{"status": nil, "union_val_to_null_int": nil}),
 			4: kafkaNormalizationOffRow(ExpectedKafkaAvroData, map[string]any{"status": "c", "timestamp_value": arrow.Timestamp(kafkaNormalizationOffTime.UnixMicro())}),
 		},
-		executeQuery: ExecuteQueryAvro,
 		writeMessages: func(ctx context.Context, t *testing.T, topic string, messages []kafkaMessage) {
 			writeKafkaAvroMessages(ctx, t, topic, kafkaNormalizationOffAvroSchema, avroValue, messages)
 		},
@@ -167,7 +163,7 @@ type kafkaNormalizationOffCase struct {
 // and the
 // rows each operation writes.
 func kafkaNormalizationOffTables(format kafkaNormalizationOffFormat) map[string]*testutils.TableSpec {
-	off := false
+	normalizationOff := false
 	added := format.rowsOf(format.add)
 	updated := format.rowsOf(format.update)
 	// the suite's tables: one partitioned, and the same table without a partition regex, whose rows land as the
@@ -193,7 +189,7 @@ func kafkaNormalizationOffTables(format kafkaNormalizationOffFormat) map[string]
 			},
 			StreamSettings: testutils.StreamSettings{
 				ExcludedColumns:       []string{"col_excluded"},
-				Normalization:         &off,
+				Normalization:         &normalizationOff,
 				IcebergPartitionRegex: offCase.icebergPartitionRegex,
 				ParquetPartitionRegex: offCase.parquetPartitionRegex,
 			},
@@ -202,33 +198,30 @@ func kafkaNormalizationOffTables(format kafkaNormalizationOffFormat) map[string]
 	return tables
 }
 
-// executeKafkaNormalizationOffQuery runs the suite's own operations on its topic, and passes any other operation to
-// the format's standard ExecuteQuery.
-func executeKafkaNormalizationOffQuery(ctx context.Context, t *testing.T, conf *testutils.TestConfig, format kafkaNormalizationOffFormat, operation string) {
+// kafkaNormalizationOffFormatOf is the normalization off suite's format of dataFormat ("json" or "avro").
+func kafkaNormalizationOffFormatOf(t *testing.T, dataFormat string) kafkaNormalizationOffFormat {
 	t.Helper()
-	var messages []kafkaMessage
-	switch operation {
-	case kafkaNormalizationOffAddOp:
-		messages = format.add
-	case kafkaNormalizationOffUpdateOp:
-		messages = format.update
-	default:
-		format.executeQuery(ctx, t, conf, operation)
-		return
+	for _, format := range kafkaNormalizationOffFormats {
+		if format.dataFormat == dataFormat {
+			return format
+		}
 	}
-	for _, tableKey := range conf.TableKeys(t) {
-		topic := conf.TableName(tableKey)
-		format.writeMessages(ctx, t, topic, messages)
-	}
+	require.Truef(t, false, "the normalization off suite has no format %q", dataFormat)
+	return kafkaNormalizationOffFormat{}
 }
 
-// kafkaNormalizationOffConfig is the Kafka normalization off suite of format: its two tables, its own ExecuteQuery and
-// the CDC columns a table synced with normalization off has.
+// topicQuery runs one of the suite's own operations (kafkaNormalizationOffAddOp, kafkaNormalizationOffUpdateOp) on
+// the topic keyed by tableKey. The format's standard ExecuteTableQuery calls it (kafka_util_test.go).
+func (format kafkaNormalizationOffFormat) topicQuery(ctx context.Context, t *testing.T, conf *testutils.TestConfig, tableKey, operation string) {
+	t.Helper()
+	messages := testutils.Ternary(operation == kafkaNormalizationOffAddOp, format.add, format.update).([]kafkaMessage)
+	format.writeMessages(ctx, t, conf.TableName(tableKey), messages)
+}
+
+// kafkaNormalizationOffConfig is the Kafka normalization off suite of format: its two tables, the format's standard ExecuteQuery
+// (its ExecuteTableQuery runs the suite's operations, see topicQuery) and the CDC columns a table synced with normalization off has.
 func kafkaNormalizationOffConfig(t *testing.T, format kafkaNormalizationOffFormat) *integration.TestHandler {
-	executeQuery := func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
-		executeKafkaNormalizationOffQuery(ctx, t, conf, format, operation)
-	}
-	conf, err := testutils.NewTestConfig(t, constants.Kafka, "topics", executeQuery, testutils.WithDataFormat(format.dataFormat))
+	conf, err := testutils.NewTestConfig(t, constants.Kafka, "topics", kafkaExecuteQuery(format.dataFormat), testutils.WithDataFormat(format.dataFormat))
 	require.NoError(t, err, "failed to build the test config")
 	conf.SkipSchemaEvolution = true
 	cfg := integration.NewHandler(t, conf, kafkaNormalizationOffTables(format))

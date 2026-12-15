@@ -2,9 +2,7 @@ package s3
 
 import (
 	"bytes"
-	"context"
 	"encoding/csv"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -317,44 +315,6 @@ func s3PartitionTables(t *testing.T, variant S3TestVariant) map[string]*testutil
 	return tables
 }
 
-// executeS3PartitionQuery runs the partition suite's own operations on every table: integration.PartitionAddOp
-// uploads the standard files and then one file per seeded row, and integration.PartitionUpdateOp one file per seeded
-// row that repeats its id with the values of the row it moves to (integration.PartitionMoveTarget). Every other
-// operation goes to the variant's standard ExecuteQuery. Every other file is gzipped where the variant allows it,
-// and the first moved file waits for the next second, so the incremental sync reads it (see putFile).
-func executeS3PartitionQuery(variant S3TestVariant) testutils.ExecuteQueryFn {
-	standard := ExecuteQueryFactory(variant)
-	return func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
-		t.Helper()
-		switch operation {
-		case integration.PartitionAddOp:
-			standard(ctx, t, conf, "add")
-		case integration.PartitionUpdateOp:
-		default:
-			standard(ctx, t, conf, operation)
-			return
-		}
-
-		moved := operation == integration.PartitionUpdateOp
-		src := variant.source(t, conf)
-		for _, tableKey := range conf.TableKeys(t) {
-			prefix := src.prefix + "/" + conf.TableName(tableKey) + "/"
-			rows := s3PartitionRows(t, variant, conf.Tables[tableKey].StreamSettings)
-			for i, row := range rows {
-				name := fmt.Sprintf("partition_seed_%d", i)
-				if moved {
-					row = integration.PartitionMoveTarget(rows, i)
-					name = fmt.Sprintf("partition_move_%d", i)
-				}
-				id := int64(integration.PartitionSeedID + i)
-				values := s3PartitionValues(row)
-				variant.putFile(ctx, t, src, prefix, name, variant.partitionFile, id, values, variant.Gzipped && i%2 == 1, moved && i == 0, conf.SeedExcludedColumns)
-			}
-			t.Logf("Uploaded %d partition files (moved: %t) for %s", len(rows), moved, conf.TableName(tableKey))
-		}
-	}
-}
-
 // partitionFile renders a file of one row, with the id startID and the values vals, in the variant's format: the
 // variant's own file of rowsPerFile rows cut down to its first row, so the row is rendered exactly like the
 // standard rows.
@@ -448,11 +408,11 @@ func rewriteXML(data []byte, edit func(records []string) []string) []byte {
 	return []byte(out.String())
 }
 
-// s3PartitionConfig is the S3 partition suite of one variant: the tables of s3PartitionCases for its format, its own
-// ExecuteQuery and no schema evolution (the update step only moves rows).
+// s3PartitionConfig is the S3 partition suite of one variant: the tables of s3PartitionCases for its format, the
+// variant's standard ExecuteQuery (its executeTableQuery runs the partition operations) and no schema evolution (the
+// update step only moves rows).
 func s3PartitionConfig(t *testing.T, variant S3TestVariant) *integration.TestHandler {
 	config := s3TestConfig(t, variant)
-	config.SetExecuteQuery(executeS3PartitionQuery(variant))
 	config.SkipSchemaEvolution = true
 	cfg := integration.NewHandler(t, config, s3PartitionTables(t, variant))
 	cfg.TypeMapping = S3TypeMapping

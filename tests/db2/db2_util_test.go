@@ -463,6 +463,41 @@ func insertPartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *t
 	t.Logf("Seeded %d partition rows into %s", len(rows), tableName)
 }
 
+// movePartitionRows moves every seeded row of the table keyed by tableKey to the next seeded row's partitions
+// (db2PartitionMoveTarget): every partition column takes the target row's value, which is row 1's when the target
+// row does not override it (NULL when row 1 leaves it NULL). The moved row gets a cursor above every earlier one, so
+// the incremental sync reads it.
+func movePartitionRows(ctx context.Context, t *testing.T, db *sqlx.DB, conf *testutils.TestConfig, tableKey string) {
+	t.Helper()
+	tableName := conf.TableName(tableKey)
+	settings := conf.Tables[tableKey].StreamSettings
+	rows := db2PartitionOverrides(t, settings)
+	columns := integration.PartitionSeedColumns(settings)
+
+	// row 1's literal of every column: the base row of seedColumns, NULL where it leaves a column out
+	rowOne := make(map[string]string, len(seedColumns))
+	for _, seedCol := range seedColumns {
+		rowOne[seedCol.name] = testutils.Ternary(seedCol.value == "", "NULL", seedCol.value).(string)
+	}
+	standardRow := db2StandardRow(1, "'varchar_val'")
+	maps.Copy(rowOne, standardRow)
+
+	for i := range rows {
+		targetOverrides := db2PartitionMoveTarget(rows, i)
+		targetSource, _ := db2OverriddenRow(targetOverrides)
+		target := maps.Clone(rowOne)
+		maps.Copy(target, targetSource)
+		assignments := []string{fmt.Sprintf("col_cursor = %d", integration.PartitionMovedCursor+i)}
+		for _, column := range columns {
+			assignments = append(assignments, column+" = "+target[column])
+		}
+		query := fmt.Sprintf("UPDATE %s SET %s WHERE %s = %d", tableName, strings.Join(assignments, ", "), db2RowKey, integration.PartitionSeedID+i)
+		err := exec(ctx, db, query)
+		require.NoErrorf(t, err, "failed to move partition row %d of %s", i, tableName)
+	}
+	t.Logf("Moved %d partition rows of %s to the next row's partitions", len(rows), tableName)
+}
+
 // db2RowKey is the column the expected rows are keyed by: the identity every row gets, numbered from 1 again
 // after each drop and create.
 const db2RowKey = "id"
