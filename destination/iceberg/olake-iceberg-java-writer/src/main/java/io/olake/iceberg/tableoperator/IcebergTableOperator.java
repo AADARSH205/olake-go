@@ -46,7 +46,6 @@ import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.WriteResult;
-import org.apache.iceberg.parquet.ParquetUtil;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
 import org.apache.iceberg.util.Pair;
@@ -577,7 +576,7 @@ public class IcebergTableOperator {
                MetricsConfig metricsConfig = MetricsConfig.forTable(table);
 
                InputFile inputFile = fileIO.newInputFile(filePath);
-               Metrics metrics = ParquetUtil.fileMetrics(inputFile, metricsConfig);
+               Metrics metrics = DataFileMetrics.read(inputFile, metricsConfig);
 
                DataFiles.Builder dataFileBuilder = DataFiles.builder(table.spec())
                          .withPath(filePath)
