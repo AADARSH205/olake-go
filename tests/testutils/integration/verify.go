@@ -372,9 +372,10 @@ func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema
 		viewName, opSymbol,
 	)
 	// Kafka append keeps _op_type 'c'. Upsert writes c (first insert, Iceberg rewrite), u, or d.
-	// col_included appears only on evolved/update rows.
+	// col_included appears only on evolved/update rows. A delete row (a tombstone) holds no source column, and the
+	// files of a delete step may hold no col_included column at all, so the delete query does not name it.
 	if driver == string(constants.Kafka) {
-		if rowExpectation.Expected.HasColumn("col_included") {
+		if opSymbol != "d" && rowExpectation.Expected.HasColumn("col_included") {
 			selectQuery += " AND `col_included` IS NOT NULL"
 		}
 	}
