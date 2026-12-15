@@ -19,7 +19,6 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/datazip-inc/olake/tests/testutils"
-	"github.com/datazip-inc/olake/tests/testutils/integration"
 	"github.com/datazip-inc/olake/tests/testutils/require"
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
@@ -39,9 +38,11 @@ const (
 	// cursor stored by the previous sync.
 	S3CursorField = "_last_modified_time"
 
-	// S3PartitionRegex partitions the destination table by str_col. Any source column would
+	// S3IcebergPartitionRegex partitions the destination table by str_col. Any source column would
 	// do — the test asserts the partition column reached the destination, not the layout.
-	S3PartitionRegex = "/{str_col, identity}"
+	S3IcebergPartitionRegex = "/{str_col, identity}"
+	// S3ParquetPartitionRegex is the same partitioning for the Parquet destination, in the Parquet writer's format.
+	S3ParquetPartitionRegex = "/{str_col,null_str_col,}"
 
 	// evolvedColumn is the column the "evolve-schema" operation introduces: it is absent
 	// from the catalog discover built, so the update sync only passes if the pipeline
@@ -629,13 +630,12 @@ type S3TestVariant struct {
 	// operation ran; same as DestinationSchema where BuildEvolvedFile is nil.
 	UpdatedDestinationSchema map[string]string
 	// ExpectedRowData builds the values every synced row must carry -- per variant, because a
-	// Parquet file can express types CSV and JSON cannot. A builder rather than a map: each
-	// config needs its own, since applyWriterExpectations merges into them and the
-	// compatibility suite runs six configs of one variant at once.
+	// Parquet file can express types CSV and JSON cannot. A builder rather than a map, so each
+	// config gets its own (the compatibility suite runs six configs of one variant at once).
 	ExpectedRowData func(v rowValues) map[string]interface{}
 	// WriterExpectedData returns the variant's sub-second timestamp expectations, merged over
-	// the values ExpectedRowData builds by applyWriterExpectations; nil when the variant has no
-	// such column.
+	// the values ExpectedRowData builds by withWriterData; nil when the variant has no such
+	// column.
 	WriterExpectedData func(v rowValues) map[string]interface{}
 	// ParquetStreaming is the parquet.streaming_enabled value every sync of the variant
 	// runs with; meaningful only when DataFormat is "parquet" (see applyParquetStreamingMode).
@@ -792,30 +792,38 @@ func (s s3Source) removeUnder(ctx context.Context, t *testing.T, prefix string) 
 	}
 }
 
-// applyWriterExpectations merges the variant's sub-second timestamp expectations over the
-// config's ExpectedData maps. They are kept out of those maps so they win the overlap: ts_col is
-// set by both, and only this value carries the sub-second digits.
-func (v S3TestVariant) applyWriterExpectations(cfg *integration.TestHandler) {
-	if v.WriterExpectedData == nil || cfg == nil {
-		return
-	}
+// s3RowKey is the column the expected rows are keyed by: the id every file row is written with.
+const s3RowKey = "id"
 
-	for _, table := range cfg.Tables {
-		v.mergeWriterExpectations(table, seedValues, updatedValues)
+// fileRowKeys lists the ids of the rows of a file whose first row has id startID.
+func fileRowKeys(startID int) []any {
+	return testutils.Keys(startID, startID+rowsPerFile-1)
+}
+
+// setExpectedRows sets the rows each sync step writes, keyed by id. "add" seeds two files, ids 1..6. "insert" adds a
+// file with ids 7..9. Before the update sync, "evolve-schema" adds a file with ids 13..15 and "update" one with ids
+// 10..12, and that sync reads both; their rows carry the updated values.
+func (v S3TestVariant) setExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = s3RowKey
+	updatedKeys := fileRowKeys(10)
+	if v.BuildEvolvedFile != nil {
+		updatedKeys = append(updatedKeys, fileRowKeys(13)...)
+	}
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":    testutils.RowsOf(v.ExpectedRowData(seedValues), append(fileRowKeys(1), fileRowKeys(4)...), v.withWriterData(seedValues)),
+		"insert": testutils.RowsOf(v.ExpectedRowData(seedValues), fileRowKeys(7), v.withWriterData(seedValues)),
+		"update": testutils.RowsOf(v.ExpectedRowData(updatedValues), updatedKeys, v.withWriterData(updatedValues)),
 	}
 }
 
-// mergeWriterExpectations merges the writer expectations of the rows a table's files carry into its expected rows.
-func (v S3TestVariant) mergeWriterExpectations(table *testutils.TableSpec, seed, updated rowValues) {
-	if table == nil {
-		return
-	}
-	// a handler that verifies no rows (discover) has no expected rows to merge into
-	if table.ExpectedData != nil {
-		maps.Copy(table.ExpectedData, v.WriterExpectedData(seed))
-	}
-	if table.ExpectedUpdatedData != nil {
-		maps.Copy(table.ExpectedUpdatedData, v.WriterExpectedData(updated))
+// withWriterData is the override that merges the variant's sub-second timestamp expectations for the file values
+// vals over a row ExpectedRowData built. They are kept out of ExpectedRowData so they win the overlap: ts_col is set
+// by both, and only this value carries the sub-second digits.
+func (v S3TestVariant) withWriterData(vals rowValues) func(key any, row map[string]any) {
+	return func(_ any, row map[string]any) {
+		if v.WriterExpectedData != nil {
+			maps.Copy(row, v.WriterExpectedData(vals))
+		}
 	}
 }
 
@@ -867,13 +875,10 @@ func (v S3TestVariant) applySourceConfig(t *testing.T, config *testutils.TestCon
 //
 // A source-wide operation ("drop-all") runs once; any other operation is a table operation and runs on
 // every table in conf.Tables, in key order, through executeTableQuery.
-func ExecuteQueryFactory(variant S3TestVariant, cfg *integration.TestHandler) func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
+func ExecuteQueryFactory(variant S3TestVariant) func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
 	return func(ctx context.Context, t *testing.T, conf *testutils.TestConfig, operation string) {
 		t.Helper()
 
-		// Every destination block starts by re-seeding the source through this hook, so
-		// the expectations are merged here, before the first verification of the block.
-		variant.applyWriterExpectations(cfg)
 		variant.applyParquetStreamingMode(t, conf)
 		variant.applySourceConfig(t, conf)
 
@@ -954,9 +959,9 @@ func (v S3TestVariant) updateFile(ctx context.Context, t *testing.T, src s3Sourc
 
 // evolveFile is an object store's ALTER TABLE: a file whose rows carry a column discover has never seen. It is
 // stamped after the previous sync like the "update" file, so the update sync reads both and must evolve the
-// destination to fit this one. The rows carry the updated values because that sync asserts every row against
-// ExpectedUpdatedData; evolvedColumn itself is asserted through the schema, not per row, since the "update" file's
-// rows sync a null there.
+// destination to fit this one. The rows carry the updated values because that sync asserts every row against the
+// "update" entry of ExpectedRowsByOperation; evolvedColumn itself is asserted through the schema, not per row, since the "update"
+// file's rows sync a null there.
 func (v S3TestVariant) evolveFile(ctx context.Context, t *testing.T, src s3Source, prefix string, vals rowValues, excluded []string) {
 	t.Helper()
 	if v.BuildEvolvedFile != nil {

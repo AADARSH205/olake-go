@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -162,6 +163,12 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 
 	case "add":
 		insertTestData(ctx, t, collection, "varchar_val")
+		insertFilteredSeedDocument(ctx, t, collection)
+		return
+
+	case "add_unfiltered":
+		// "add" without the document the filter drops, for a suite that syncs without a filter
+		insertTestData(ctx, t, collection, "varchar_val")
 		return
 
 	case "add_mixed_id_mostly_objectid", "add_mixed_id_mostly_integer":
@@ -170,50 +177,25 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		return
 
 	case "insert":
-		insertCDCDocuments(ctx, t, collection, "varchar_val")
+		insertCDCDocument(ctx, t, collection, "varchar_val")
+		insertFilteredCDCDocument(ctx, t, collection)
+
+	case "insert_unfiltered":
+		// "insert" without the document the filter drops, for a suite that syncs without a filter
+		insertCDCDocument(ctx, t, collection, "varchar_val")
 
 	case "insert_2pc":
-		doc2 := bson.M{
-			"id_bigint":             int64(123456789012345),
-			"id_int":                int32(100),
-			"id_timestamp":          time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC),
-			"id_double":             float64(123.456),
-			"id_bool":               true,
-			"id_cursor":             int32(7),
-			"created_timestamp":     primitive.Timestamp{T: uint32(1754905992), I: 1},
-			"id_nil":                nil,
-			"id_regex":              primitive.Regex{Pattern: "test.*", Options: "i"},
-			"id_nested":             nestedDoc,
-			"id_minkey":             primitive.MinKey{},
-			"id_maxkey":             primitive.MaxKey{},
-			"name_varchar":          "varchar_val",
-			"id_int32_edge":         int32(-2147483648),
-			"id_int64_edge":         int64(-9223372036854775808),
-			"id_double_max":         float64(1.7976931348623157e308),
-			"id_double_tiny":        float64(5e-324),
-			"id_double_negzero":     math.Copysign(0, -1),
-			"id_string_empty":       "",
-			"id_string_special":     "line1\nline2\ttab \"q\" 's' \\ back 世界🎉",
-			"id_string_long":        strings.Repeat("x", 100000),
-			"id_date_edge":          time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC),
-			"id_date_preepoch":      time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
-			"id_val_to_null":        int32(5),
-			"id_val_to_null_string": "x",
-			"id_val_to_null_double": float64(2.5),
-			"id_val_to_null_date":   time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC),
-			"id_null_stay":          nil,
-			"id_empty_doc":          bson.M{},
-			"id_nested_deep":        bson.M{"a": bson.M{"b": bson.M{"c": bson.M{"d": "deep"}}}},
-			"id_decimal128":         mustDecimal128("123.456"),
-			"id_binary":             primitive.Binary{Subtype: 0, Data: []byte("binary_val")},
-			"id_array":              bson.A{int32(1), int32(2), int32(3)},
-			"id_double_nan":         math.NaN(),
-			"id_double_inf":         math.Inf(1),
-		}
-		_, err2 := collection.InsertOne(ctx, doc2)
+		// the documents are built from one base: this document has no excludedColumn field
+		document := mongodbDocument(7, nil)
+		delete(document, "excludedColumn")
+		_, err2 := collection.InsertOne(ctx, document)
 		require.NoError(t, err2, "Failed to insert document (insert_2pc)")
 
-	case "update":
+	case "post_recovery":
+		// the 2PC suite's sync after recovery reads what is already in the source
+		return
+
+	case "update", "cdc_update":
 		updateCDCDocument(ctx, t, collection, "updated varchar")
 
 	case "delete":
@@ -280,62 +262,25 @@ func seedColumnTypes() map[string][]string {
 	return types
 }
 
-// insertCDCDocuments inserts the document the CDC insert case syncs, with varcharName in name_varchar, and a document
-// the filter drops.
-func insertCDCDocuments(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
+// insertCDCDocument inserts the document the CDC insert case syncs, with varcharName in name_varchar.
+func insertCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
 	t.Helper()
-	// Insert the same data as the add operation
-	doc := bson.M{
-		"id_bigint":             int64(123456789012345),
-		"id_int":                int32(100),
-		"id_timestamp":          time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC),
-		"id_double":             float64(123.456),
-		"id_bool":               true,
-		"id_cursor":             int32(6),
-		"created_timestamp":     primitive.Timestamp{T: uint32(1754905992), I: 1},
-		"id_nil":                nil,
-		"id_regex":              primitive.Regex{Pattern: "test.*", Options: "i"},
-		"id_nested":             nestedDoc,
-		"id_minkey":             primitive.MinKey{},
-		"id_maxkey":             primitive.MaxKey{},
-		"name_varchar":          varcharName,
-		"id_int32_edge":         int32(-2147483648),
-		"id_int64_edge":         int64(-9223372036854775808),
-		"id_double_max":         float64(1.7976931348623157e308),
-		"id_double_tiny":        float64(5e-324),
-		"id_double_negzero":     math.Copysign(0, -1),
-		"id_string_empty":       "",
-		"id_string_special":     "line1\nline2\ttab \"q\" 's' \\ back 世界🎉",
-		"id_string_long":        strings.Repeat("x", 100000),
-		"id_date_edge":          time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC),
-		"id_date_preepoch":      time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
-		"id_val_to_null":        int32(5),
-		"id_val_to_null_string": "x",
-		"id_val_to_null_double": float64(2.5),
-		"id_val_to_null_date":   time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC),
-		"id_null_stay":          nil,
-		"id_empty_doc":          bson.M{},
-		"id_nested_deep":        bson.M{"a": bson.M{"b": bson.M{"c": bson.M{"d": "deep"}}}},
-		"id_decimal128":         mustDecimal128("123.456"),
-		"id_binary":             primitive.Binary{Subtype: 0, Data: []byte("binary_val")},
-		"id_array":              bson.A{int32(1), int32(2), int32(3)},
-		"id_double_nan":         math.NaN(),
-		"id_double_inf":         math.Inf(1),
-		"excludedColumn":        101,
-	}
-	_, err := collection.InsertOne(ctx, doc)
+	_, err := collection.InsertOne(ctx, mongodbDocument(6, bson.M{"name_varchar": varcharName, "excludedColumn": 101}))
 	require.NoError(t, err, "Failed to insert document")
-	// insert a filtered doc, it would be filtered out by the filter, won't be synced into the destination
-	filteredDoc := bson.M{
-		"id":             999,
+}
+
+// insertFilteredCDCDocument inserts the document of the CDC insert case that the filter drops, so it is not synced
+// into the destination: the standard document with a timestamp before the filter's bound.
+func insertFilteredCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
+	t.Helper()
+	_, err := collection.InsertOne(ctx, mongodbDocument(999, bson.M{
 		"id_cursor":      -1,
 		"id_bigint":      int64(111111111111111),
 		"id_int":         int32(0),
 		"id_timestamp":   time.Date(2022, 6, 15, 10, 0, 0, 0, time.UTC),
 		"id_double":      float64(50.123),
 		"excludedColumn": 200,
-	}
-	_, err = collection.InsertOne(ctx, filteredDoc)
+	}))
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
@@ -391,28 +336,66 @@ func updateCDCDocument(ctx context.Context, t *testing.T, collection *mongo.Coll
 func insertTestData(ctx context.Context, t *testing.T, collection *mongo.Collection, varcharName string) {
 	t.Helper()
 	for i := 1; i <= 5; i++ {
-		doc := seedDocument()
-		doc["id"] = i
-		doc["id_cursor"] = i
-		doc["name_varchar"] = varcharName
-
-		_, err := collection.InsertOne(ctx, doc)
+		_, err := collection.InsertOne(ctx, mongodbDocument(i, bson.M{"name_varchar": varcharName}))
 		require.NoError(t, err, "Failed to insert test data row %d", i)
 	}
-	// insert a filtered doc, it would be filtered out by the filter, won't be synced into the destination
-	filteredDoc := bson.M{
-		"id":             999,
+}
+
+// insertFilteredSeedDocument inserts the seeded document the filter drops, so it is not synced into the destination:
+// the standard document with a timestamp before the filter's bound and a double above it.
+func insertFilteredSeedDocument(ctx context.Context, t *testing.T, collection *mongo.Collection) {
+	t.Helper()
+	_, err := collection.InsertOne(ctx, mongodbDocument(999, bson.M{
 		"id_cursor":      -1,
 		"id_bigint":      int64(111111111111111),
 		"id_int":         int32(0),
 		"id_timestamp":   time.Date(2021, 6, 15, 10, 0, 0, 0, time.UTC),
 		"id_double":      float64(500234.123),
 		"excludedColumn": 200,
-	}
-	_, err := collection.InsertOne(ctx, filteredDoc)
+	}))
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
+// mongodbDocument is the standard document id: seedDocument with id and id_cursor set to id, and overrides on top.
+// A document that differs from the standard one names only the fields it changes. id is the row key the expected
+// rows name the document by (mongodbRowKey).
+func mongodbDocument(id int, overrides bson.M) bson.M {
+	document := seedDocument()
+	document["id"] = id
+	document["id_cursor"] = id
+	maps.Copy(document, overrides)
+	return document
+}
+
+// mongodbRowKey is the field the expected rows are keyed by: the id every seeded and inserted document is
+// written with. It is not _id, which MongoDB generates at insert.
+const mongodbRowKey = "id"
+
+// setMongoExpectedRows sets the rows each step of the sync suites writes: the backfill writes the seed documents
+// 1..5, "insert" adds document 6, and "update" rewrites document 1.
+func setMongoExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mongodbRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedMongoData, testutils.Keys(1, 5)),
+		"insert":     testutils.RowsOf(ExpectedMongoData, []any{6}),
+		"update":     testutils.RowsOf(ExpectedUpdatedData, []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedUpdatedData, []any{1}),
+	}
+}
+
+// setMongo2PCExpectedRows sets the rows each step of the 2PC suite writes (tests/testutils/integration/2pc.go): the
+// backfill writes the seed documents 1..5, "insert" adds document 6, and "insert_2pc" adds document 7, which the sync after
+// recovery writes. The recovery sync itself writes no new document. The 2PC suite runs no update.
+func setMongo2PCExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = mongodbRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":           testutils.RowsOf(ExpectedMongoData, testutils.Keys(1, 5)),
+		"insert":        testutils.RowsOf(ExpectedMongoData, []any{6}),
+		"post_recovery": testutils.RowsOf(ExpectedMongoData, []any{7}),
+	}
+}
+
+// ExpectedMongoData is the base row: what every seed document and inserted document holds.
 var ExpectedMongoData = map[string]interface{}{
 	"id_bigint":             int64(123456789012345),
 	"id_int":                int32(100),

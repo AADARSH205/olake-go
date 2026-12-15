@@ -293,6 +293,10 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 		query = insertRowQuery(integrationTestTable, seedCols, false,
 			map[string]string{"col_cursor": "7", "col_cursor_decimal": "7"})
 
+	case "post_recovery":
+		// the 2PC suite's sync after recovery reads what is already in the source
+		return
+
 	case "update":
 		query = updateRowQuery(integrationTestTable, seedCols)
 
@@ -374,6 +378,46 @@ func insertTestData(ctx context.Context, t *testing.T, db *sqlx.DB, tableName st
 	require.NoError(t, exec(ctx, db, insertRowQuery(tableName, seedCols, true, filteredRow)), "Failed to insert filtered test data row")
 }
 
+// db2RowKey is the column the expected rows are keyed by: the identity every row gets, numbered from 1 again
+// after each drop and create.
+const db2RowKey = "id"
+
+// setDB2ExpectedRows sets the rows each step of the sync suites writes: the backfill writes the seed rows 1..5,
+// "insert" adds row 7, and "update" rewrites row 1.
+func setDB2ExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = db2RowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":    testutils.RowsOf(ExpectedDB2Data, testutils.Keys(1, 5)),
+		"insert": testutils.RowsOf(ExpectedDB2Data, []any{7}),
+		"update": testutils.RowsOf(ExpectedUpdatedDB2Data, []any{1}),
+	}
+}
+
+// setDB2FilteredExpectedRows sets the rows each step of a sync suite writes when its filter keeps only the
+// filtered rows (the decimal suite's filter_inclusive case): the backfill writes the filtered seed row 6, "insert"
+// adds the filtered row 8, and "update" rewrites row 1, whose new value the filter keeps too.
+func setDB2FilteredExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = db2RowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":    testutils.RowsOf(ExpectedFilteredDB2Data, []any{6}),
+		"insert": testutils.RowsOf(ExpectedFilteredDB2Data, []any{8}),
+		"update": testutils.RowsOf(ExpectedUpdatedDB2Data, []any{1}),
+	}
+}
+
+// setDB22PCExpectedRows sets the rows each step of the 2PC suite writes (tests/testutils/integration/2pc.go): the
+// backfill writes the seed rows 1..5, "insert" adds row 7, and "insert_2pc" adds row 9, which the sync after
+// recovery writes. The recovery sync itself writes no new row. The 2PC suite runs no update.
+func setDB22PCExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = db2RowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":           testutils.RowsOf(ExpectedDB2Data, testutils.Keys(1, 5)),
+		"insert":        testutils.RowsOf(ExpectedDB2Data, []any{7}),
+		"post_recovery": testutils.RowsOf(ExpectedDB2Data, []any{9}),
+	}
+}
+
+// ExpectedDB2Data is the base row: what every seed row and inserted row holds.
 var ExpectedDB2Data = map[string]interface{}{
 	"col_bigint":              int64(12345678901234),
 	"col_char":                "c",

@@ -336,7 +336,11 @@ func ExecuteTableQuery(ctx context.Context, t *testing.T, conf *testutils.TestCo
 				-32768, -2147483648, -9223372036854775808, '1.7976931348623157e308', '5e-324', '-0', '3.4028235e38', 99999999999999999999999999999999999999, '', E'line1\nline2\ttab \"q\" ''s'' \\ back 世界🎉', repeat('x', 100000), '0001-01-01', '0001-01-01 00:00:00', '2024-06-15 10:30:00+14:00', '{"a": [1, null, {"b": "c"}], "d": {"e": null}}', NULL, NULL, NULL, 5, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'x', '2023-01-01 00:00:00', 2.5, 'NaN', 'Infinity', '12:34:56.123456', '12:34:56.123456+05:30', '1234.56', '192.168.1.5/24', '192.168.100.128/25', '08:00:2b:01:02:03', '08:00:2b:01:02:03:04:05', B'10101010', '((1,2),(3,4))', '{1,2,3}', '[(1,2),(3,4)]', '[(1,2),(3,4)]', 'a fat cat', 'fat & rat', '[2023-01-01 00:00:00,2023-01-02 00:00:00)', '16/B374D848', 'happy', '"a"=>"1", "b"=>"2"'
 			)`, integrationTestTable)
 
-	case "update":
+	case "post_recovery":
+		// the 2PC suite's sync after recovery reads what is already in the source
+		return
+
+	case "update", "cdc_update":
 		query = updateQuery(integrationTestTable, "updated val")
 
 	case "delete":
@@ -617,6 +621,48 @@ func insertTestData(ctx context.Context, t *testing.T, db *sqlx.DB, tableName, v
 	require.NoError(t, err, "Failed to insert filtered test data row")
 }
 
+// postgresRowKey is the column the expected rows are keyed by: the identity every row gets, numbered from 1 again
+// after each drop and create.
+const postgresRowKey = "col_bigserial"
+
+// setPostgresExpectedRows sets the rows each step of the sync suites writes: the backfill writes the seed rows 1..5,
+// "insert" adds row 7, and "update" rewrites row 1.
+func setPostgresExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = postgresRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedPostgresData, testutils.Keys(1, 5)),
+		"insert":     testutils.RowsOf(ExpectedPostgresData, []any{7}),
+		"update":     testutils.RowsOf(ExpectedUpdatedData, []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedCDCUpdatedData, []any{1}),
+	}
+}
+
+// setPostgresFilteredExpectedRows sets the rows each step of a sync suite writes when its filter keeps only the
+// filtered rows (the decimal suite's filter_inclusive case): the backfill writes the filtered seed row 6, "insert"
+// adds the filtered row 8, and "update" rewrites row 1, whose new value the filter keeps too.
+func setPostgresFilteredExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = postgresRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":        testutils.RowsOf(ExpectedFilteredData, []any{6}),
+		"insert":     testutils.RowsOf(ExpectedFilteredData, []any{8}),
+		"update":     testutils.RowsOf(ExpectedUpdatedData, []any{1}),
+		"cdc_update": testutils.RowsOf(ExpectedCDCUpdatedData, []any{1}),
+	}
+}
+
+// setPostgres2PCExpectedRows sets the rows each step of the 2PC suite writes (tests/testutils/integration/2pc.go): the
+// backfill writes the seed rows 1..5, "insert" adds row 7, and "insert_2pc" adds row 9, which the sync after
+// recovery writes. The recovery sync itself writes no new row. The 2PC suite runs no update.
+func setPostgres2PCExpectedRows(spec *testutils.TableSpec) {
+	spec.RowKey = postgresRowKey
+	spec.ExpectedRowsByOperation = map[testutils.Operation]testutils.ExpectedRows{
+		"add":           testutils.RowsOf(ExpectedPostgresData, testutils.Keys(1, 5)),
+		"insert":        testutils.RowsOf(ExpectedPostgresData, []any{7}),
+		"post_recovery": testutils.RowsOf(ExpectedPostgresData, []any{9}),
+	}
+}
+
+// ExpectedPostgresData is the base row: what every seed row and inserted row holds.
 var ExpectedPostgresData = map[string]interface{}{
 	"col_bigint":               int64(123456789012345),
 	"col_bool":                 true,

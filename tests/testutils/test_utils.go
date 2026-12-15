@@ -34,16 +34,22 @@ type ExecuteQueryFn func(ctx context.Context, t *testing.T, cfg *TestConfig, ope
 // TableSpec is one source table of a suite: its key, the data a verify expects of it, and its
 // stream settings. The suites hold them in TestConfig.Tables, keyed by table key.
 type TableSpec struct {
-	// Key is the table's part of its name (see TestConfig.TableName): lowercase letters, digits
-	// and underscores. The integration handler's tables() fills it from the key of the Tables map
+	// TableKey is the table's part of its name (see TestConfig.TableName): lowercase letters, digits
+	// and underscores. The integration handler's TableSpecs() fills it from the key of the Tables map
 	// on every spec it returns; the entry stored in Tables keeps the zero value. Do not set it.
 	//
 	// Shared harness code never names a table by key: it runs on every table in Tables. Driver tests
 	// that mean their default table use their <driver>DefaultTableKey constant.
-	Key                              string
-	ExpectedData                     map[string]interface{}
-	ExpectedUpdatedData              map[string]interface{}
-	ExpectedCDCUpdatedData           map[string]interface{} // expected row after the CDC update when CDC leaves columns out; nil means use ExpectedUpdatedData
+	TableKey string
+	// ExpectedRowsByOperation holds, for each source operation (the names ExecuteQuery takes: "add", "insert",
+	// "update", ...), the rows the sync run after that operation writes, as ExpectedRows: one entry per source row,
+	// keyed by its RowKey value. A verify requires the destination rows of its op type to be exactly the rows its
+	// step expects, built from these entries. Build them from a base row with RowsOf and overrides. Every operation
+	// a sync step verifies needs an entry; only a delete step may have none.
+	ExpectedRowsByOperation map[Operation]ExpectedRows
+	// RowKey names the column whose value keys a row: a unique source column the updates do not rewrite (a row
+	// number, an id, or _olake_id where the source has neither).
+	RowKey                           string
 	DestinationDataTypeSchema        map[string]string
 	UpdatedDestinationDataTypeSchema map[string]string
 	// StreamSettings are this table's stream settings: what the catalog selects the table with, the
@@ -290,11 +296,23 @@ func (c *TestConfig) TableNames() []string {
 	return names
 }
 
-// PartitionColumns are the source columns the stream's partition regex names: the first token of
-// each "{column,transform}" group.
-func (s StreamSettings) PartitionColumns() []string {
+// DestinationPartitionRegex is the stream's partition regex for a destination type: ParquetPartitionRegex for "parquet",
+// IcebergPartitionRegex for "iceberg". Any other type is a bug in the caller and panics.
+func (s StreamSettings) DestinationPartitionRegex(destinationType string) string {
+	switch destinationType {
+	case "iceberg":
+		return s.IcebergPartitionRegex
+	case "parquet":
+		return s.ParquetPartitionRegex
+	}
+	panic(fmt.Sprintf("DestinationPartitionRegex: unknown destination type %q", destinationType))
+}
+
+// PartitionColumns are the source columns the stream's partition regex for a destination type names: the first
+// token of each "{column,...}" group.
+func (s StreamSettings) PartitionColumns(destinationType string) []string {
 	var columns []string
-	for _, group := range partitionGroup.FindAllStringSubmatch(s.PartitionRegex, -1) {
+	for _, group := range partitionGroup.FindAllStringSubmatch(s.DestinationPartitionRegex(destinationType), -1) {
 		column, _, _ := strings.Cut(group[1], ",")
 		if column = strings.TrimSpace(column); column != "" {
 			columns = append(columns, column)
@@ -589,12 +607,18 @@ func (c *TestConfig) IsolateDestinationDB() error {
 	})
 }
 
-// StreamSettings are the settings of one stream: its partition regex, its filter config, the columns
-// left out of it, and the cursor its incremental syncs read. Empty fields mean none.
+// StreamSettings are the settings of one stream: its partition regex for each destination, its filter config, the
+// columns left out of it, and the cursor its incremental syncs read. Empty fields mean none.
 type StreamSettings struct {
-	PartitionRegex  string
-	FilterConfig    string
-	ExcludedColumns []string
+	// IcebergPartitionRegex and ParquetPartitionRegex are the stream's partition regex, one per destination, because
+	// the two writers read different formats: Iceberg "/{column,transform}" and Parquet
+	// "/{column,default,granularity}". The Parquet writer leaves out a group in the Iceberg format without an error,
+	// so a stream partitioned on both destinations names both. Empty leaves that destination unpartitioned. Read
+	// them through DestinationPartitionRegex.
+	IcebergPartitionRegex string
+	ParquetPartitionRegex string
+	FilterConfig          string
+	ExcludedColumns       []string
 	// CursorField is the cursor_field an incremental sync of the stream sets, "primary:fallback"
 	// when it has a fallback. UpdateSelectedStreams does not write it: the incremental cases do.
 	CursorField string
@@ -602,18 +626,31 @@ type StreamSettings struct {
 	// driver's default. The catalog render writes it, and ExecuteQuery reads it from
 	// cfg.Tables[tableKey], for a driver that creates its source table with it (MySQL).
 	PrimaryKey string
+	// Normalization is the stream's normalization setting; nil is on, which is what every suite ran with before the
+	// field. Off, the writer keeps each row as JSON in one "data" column beside the olake columns (Iceberg keeps its
+	// partition columns as columns too), and the stream's filter_config is not applied. Read it through
+	// NormalizationEnabled.
+	Normalization *bool
 }
 
-// StreamSelection is one table's entry for UpdateSelectedStreams: the stream to keep selected, with the
-// settings that apply to that stream alone.
+// NormalizationEnabled reports whether the stream is synced with normalization on: true unless Normalization is set
+// to false.
+func (s StreamSettings) NormalizationEnabled() bool {
+	return s.Normalization == nil || *s.Normalization
+}
+
+// StreamSelection is one table's entry for UpdateSelectedStreams: the stream to keep selected, the partition regex
+// it is written with (the one of the destination the next syncs run against, see StreamSettings.DestinationPartitionRegex),
+// and the other settings that apply to that stream alone.
 type StreamSelection struct {
-	Name string
+	Name           string
+	PartitionRegex string
 	StreamSettings
 }
 
 // UpdateSelectedStreams rewrites selected_streams so only the given streams stay selected, with
-// normalization enabled and each stream's own partition regex, filter config and excluded columns
-// applied. It must be one edit for all streams: it replaces the namespace's selection, so a second
+// each stream's own normalization (on unless the stream turns it off), partition regex, filter config and
+// excluded columns applied. It must be one edit for all streams: it replaces the namespace's selection, so a second
 // call for another stream would drop the first. A stream missing from selected_streams is an error.
 func UpdateSelectedStreams(config *TestConfig, namespace string, selections []StreamSelection) error {
 	if len(selections) == 0 {
@@ -649,7 +686,7 @@ func UpdateSelectedStreams(config *TestConfig, namespace string, selections []St
 				}
 			}
 			delete(notFound, streamName)
-			stream["normalization"] = true
+			stream["normalization"] = selection.NormalizationEnabled()
 			stream["partition_regex"] = selection.PartitionRegex
 			stream["filter_config"] = filter
 			excluded := make(map[string]bool, len(selection.ExcludedColumns))
