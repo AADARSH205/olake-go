@@ -1628,12 +1628,19 @@ func GetMaxCursorValues(ctx context.Context, client *sqlx.DB, driverType constan
 
 // ThresholdFilter is used to update the filter for initial run of incremental sync during backfill.
 // This is to avoid dupliction of records, as max cursor value is fetched before the chunk creation.
+// A full refresh uses it too, but only when its state has a saved cursor (a backfill chunk of an incremental stream), required for mo.
 func ThresholdFilter(ctx context.Context, opts DriverOptions) (string, []any, error) {
-	if opts.Stream.GetSyncMode() != types.INCREMENTAL {
+	syncMode := opts.Stream.GetSyncMode()
+	if syncMode != types.INCREMENTAL && syncMode != types.FULLREFRESH {
 		return "", nil, nil
 	}
 	primaryCursor, secondaryCursor := opts.Stream.Cursor()
 	primaryCursorValue := opts.State.GetCursor(opts.Stream.Self(), primaryCursor)
+	// A full refresh with no saved cursor reads the whole chunk. With a saved cursor (a backfill chunk of
+	// an incremental stream), it reads only up to that cursor, so rows changed during the sync are not read twice.
+	if syncMode == types.FULLREFRESH && primaryCursorValue == nil {
+		return "", nil, nil
+	}
 	placeholder := GetPlaceholder(opts.Driver)
 
 	createThresholdCondition := func(argumentPosition int, cursorField string, cursorValue any) (string, any, error) {
