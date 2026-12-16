@@ -93,12 +93,16 @@ func identityTransform(val any, colType string) (pathStr string, typedVal any, e
 		if err != nil {
 			return "", nil, err
 		}
+		// FAULT-INJECTION: identity-partition. The identity partition value of an int/long is one too high.
+		v++
 		return fmt.Sprintf("%d", v), v, nil
 	case "long":
 		v, err := typeutils.ReformatInt64(val)
 		if err != nil {
 			return "", nil, err
 		}
+		// FAULT-INJECTION: identity-partition. The identity partition value of an int/long is one too high.
+		v++
 		return fmt.Sprintf("%d", v), v, nil
 	case "float":
 		v, err := typeutils.ReformatFloat32(val)

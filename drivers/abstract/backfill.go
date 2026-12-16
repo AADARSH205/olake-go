@@ -68,7 +68,8 @@ func (a *AbstractDriver) Backfill(mainCtx context.Context, backfilledStreams cha
 		defer handleWriterCleanup(backfillCtx, backfillCtxCancel, &err, inserter, threadID, nil, nil)
 
 		if prevMetadataState != nil {
-			if slices.Contains(prevMetadataState.FullRefreshCommittedIDs, threadID) {
+			// FAULT-INJECTION: backfill-2pc. Never skip a chunk that is already committed.
+			if false && slices.Contains(prevMetadataState.FullRefreshCommittedIDs, threadID) {
 				logger.Infof("Thread[%s]: chunk min[%v] and max[%v] already committed, skipping", threadID, chunk.Min, chunk.Max)
 				return nil
 			}

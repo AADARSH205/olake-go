@@ -119,5 +119,5 @@ func evaluate(recordVal, filterVal any, operator string) bool {
 
 	cmp := Compare(recordVal, filterVal)
 
-	return (operator == "=" && cmp == 0) || (operator == "!=" && cmp != 0) || (operator == ">" && cmp > 0) || (operator == ">=" && cmp >= 0) || (operator == "<" && cmp < 0) || (operator == "<=" && cmp <= 0)
+	return (operator == "=" && cmp == 0) || (operator == "!=" && cmp != 0) || (operator == ">" && cmp > 0) || (operator == ">=" && cmp > 0) /* FAULT-INJECTION: filter-boundary. >= acts like > */ || (operator == "<" && cmp < 0) || (operator == "<=" && cmp <= 0)
 }

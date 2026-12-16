@@ -418,6 +418,10 @@ func DropStreams(ctx context.Context, config *types.WriterConfig, dropStreams []
 		return nil
 	}
 
+	// FAULT-INJECTION: clear-destination. Silently skip clearing the first selected stream, so its destination table
+	// and index survive a clear that selected it. DO NOT MERGE.
+	dropStreams = dropStreams[1:]
+
 	// Always drop the stream index: dropStreams carry the new update type, not the one the
 	// index was built under, so a dv/pos -> eq clear would otherwise leave a stale index
 	// that outlives the recreated table. Dropping a missing index is a no-op.

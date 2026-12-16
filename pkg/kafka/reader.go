@@ -311,11 +311,8 @@ func (r *ReaderManager) CreateReader(readerID, clientID string, enableRebalanceC
 
 	if enableRebalanceCallbacks {
 		// Exit gracefully when a rebalance is detected via assign/revoke callbacks.
-		onRebalance := func(_ context.Context, client *kgo.Client, _ map[string][]int32) {
-			if r.RebalanceDetected(client) {
-				r.exitMode.Store(gracefulExit)
-			}
-		}
+		// FAULT-INJECTION: rebalance. Ignore the rebalance, keep reading.
+		onRebalance := func(_ context.Context, _ *kgo.Client, _ map[string][]int32) {}
 
 		// Trigger non-retryable shutdown when partition ownership is lost.
 		onPartitionsLost := func(_ context.Context, _ *kgo.Client, lost map[string][]int32) {
