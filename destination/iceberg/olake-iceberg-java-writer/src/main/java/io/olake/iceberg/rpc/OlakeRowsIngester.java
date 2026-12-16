@@ -71,7 +71,10 @@ public class OlakeRowsIngester extends RecordIngestServiceGrpc.RecordIngestServi
             // CLOSE_SESSION: release the session's Table handle and operator.
             // Mirrors what process exit did for free in the old per-JVM model.
             if (request.getType() == IcebergPayload.PayloadType.CLOSE_SESSION) {
-                sessions.remove(threadId);
+                IcebergSession closed = sessions.remove(threadId);
+                if (closed != null) {
+                    closed.abortUploads();
+                }
                 sendResponseString(responseObserver, requestId + " closed session " + threadId);
                 LOGGER.debug("{} closed session {}", requestId, threadId);
                 return;

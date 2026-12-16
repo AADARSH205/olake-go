@@ -10,17 +10,15 @@ import java.util.stream.Stream;
 
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.MetricsConfig;
-import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.parquet.ParquetUtil;
-import org.apache.parquet.ParquetReadOptions;
 import org.apache.parquet.column.statistics.Statistics;
-import org.apache.parquet.hadoop.ParquetFileReader;
+import org.apache.parquet.format.converter.ParquetMetadataConverter;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
 import org.apache.parquet.hadoop.metadata.ColumnChunkMetaData;
 import org.apache.parquet.hadoop.metadata.ParquetMetadata;
 import org.apache.parquet.schema.Type;
 
-import io.olake.iceberg.tableIndex.RowReader;
+import com.google.protobuf.ByteString;
 
 /**
  * Iceberg metrics of a Parquet data file written by Go, read from its footer.
@@ -33,16 +31,15 @@ import io.olake.iceberg.tableIndex.RowReader;
  * <p>TODO: remove this class once we use an Iceberg release with the fix
  * (https://github.com/apache/iceberg/pull/19537).
  */
-final class DataFileMetrics {
+public final class DataFileMetrics {
 
   private DataFileMetrics() {
   }
 
-  static Metrics read(InputFile file, MetricsConfig config) throws IOException {
-    try (ParquetFileReader reader = ParquetFileReader.open(new RowReader.ParquetInput(file),
-        ParquetReadOptions.builder().build())) {
-      return fromFooter(reader.getFooter(), config);
-    }
+  /** The metrics in a footer as Go wrote it (thrift FileMetaData). */
+  public static Metrics parse(ByteString footer, MetricsConfig config) throws IOException {
+    return fromFooter(new ParquetMetadataConverter()
+        .readParquetMetadata(footer.newInput(), ParquetMetadataConverter.NO_FILTER), config);
   }
 
   static Metrics fromFooter(ParquetMetadata footer, MetricsConfig config) {

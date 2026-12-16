@@ -21628,8 +21628,34 @@ public final class RecordIngest {
        */
       com.google.protobuf.ByteString
           getFilePathBytes();
+
+      /**
+       * <pre>
+       * The last part only: the size of the whole file. The server checks it and stores the file.
+       * </pre>
+       *
+       * <code>int64 file_size = 3;</code>
+       * @return The fileSize.
+       */
+      long getFileSize();
+
+      /**
+       * <pre>
+       * The last part only: the file's Parquet footer (thrift FileMetaData). The server takes the
+       * file's metrics from it, so the commit reads no file back.
+       * </pre>
+       *
+       * <code>bytes footer = 4;</code>
+       * @return The footer.
+       */
+      com.google.protobuf.ByteString getFooter();
     }
     /**
+     * <pre>
+     * UPLOAD_FILE: the next part of a file. Parts come one call at a time, in order, and the server
+     * appends them.
+     * </pre>
+     *
      * Protobuf type {@code io.olake.iceberg.rpc.ArrowPayload.FileUploadRequest}
      */
     public static final class FileUploadRequest extends
@@ -21644,6 +21670,7 @@ public final class RecordIngest {
       private FileUploadRequest() {
         fileData_ = com.google.protobuf.ByteString.EMPTY;
         filePath_ = "";
+        footer_ = com.google.protobuf.ByteString.EMPTY;
       }
 
       @java.lang.Override
@@ -21716,6 +21743,37 @@ public final class RecordIngest {
         }
       }
 
+      public static final int FILE_SIZE_FIELD_NUMBER = 3;
+      private long fileSize_ = 0L;
+      /**
+       * <pre>
+       * The last part only: the size of the whole file. The server checks it and stores the file.
+       * </pre>
+       *
+       * <code>int64 file_size = 3;</code>
+       * @return The fileSize.
+       */
+      @java.lang.Override
+      public long getFileSize() {
+        return fileSize_;
+      }
+
+      public static final int FOOTER_FIELD_NUMBER = 4;
+      private com.google.protobuf.ByteString footer_ = com.google.protobuf.ByteString.EMPTY;
+      /**
+       * <pre>
+       * The last part only: the file's Parquet footer (thrift FileMetaData). The server takes the
+       * file's metrics from it, so the commit reads no file back.
+       * </pre>
+       *
+       * <code>bytes footer = 4;</code>
+       * @return The footer.
+       */
+      @java.lang.Override
+      public com.google.protobuf.ByteString getFooter() {
+        return footer_;
+      }
+
       private byte memoizedIsInitialized = -1;
       @java.lang.Override
       public final boolean isInitialized() {
@@ -21736,6 +21794,12 @@ public final class RecordIngest {
         if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(filePath_)) {
           com.google.protobuf.GeneratedMessageV3.writeString(output, 2, filePath_);
         }
+        if (fileSize_ != 0L) {
+          output.writeInt64(3, fileSize_);
+        }
+        if (!footer_.isEmpty()) {
+          output.writeBytes(4, footer_);
+        }
         getUnknownFields().writeTo(output);
       }
 
@@ -21751,6 +21815,14 @@ public final class RecordIngest {
         }
         if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(filePath_)) {
           size += com.google.protobuf.GeneratedMessageV3.computeStringSize(2, filePath_);
+        }
+        if (fileSize_ != 0L) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeInt64Size(3, fileSize_);
+        }
+        if (!footer_.isEmpty()) {
+          size += com.google.protobuf.CodedOutputStream
+            .computeBytesSize(4, footer_);
         }
         size += getUnknownFields().getSerializedSize();
         memoizedSize = size;
@@ -21771,6 +21843,10 @@ public final class RecordIngest {
             .equals(other.getFileData())) return false;
         if (!getFilePath()
             .equals(other.getFilePath())) return false;
+        if (getFileSize()
+            != other.getFileSize()) return false;
+        if (!getFooter()
+            .equals(other.getFooter())) return false;
         if (!getUnknownFields().equals(other.getUnknownFields())) return false;
         return true;
       }
@@ -21786,6 +21862,11 @@ public final class RecordIngest {
         hash = (53 * hash) + getFileData().hashCode();
         hash = (37 * hash) + FILE_PATH_FIELD_NUMBER;
         hash = (53 * hash) + getFilePath().hashCode();
+        hash = (37 * hash) + FILE_SIZE_FIELD_NUMBER;
+        hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+            getFileSize());
+        hash = (37 * hash) + FOOTER_FIELD_NUMBER;
+        hash = (53 * hash) + getFooter().hashCode();
         hash = (29 * hash) + getUnknownFields().hashCode();
         memoizedHashCode = hash;
         return hash;
@@ -21884,6 +21965,11 @@ public final class RecordIngest {
         return builder;
       }
       /**
+       * <pre>
+       * UPLOAD_FILE: the next part of a file. Parts come one call at a time, in order, and the server
+       * appends them.
+       * </pre>
+       *
        * Protobuf type {@code io.olake.iceberg.rpc.ArrowPayload.FileUploadRequest}
        */
       public static final class Builder extends
@@ -21919,6 +22005,8 @@ public final class RecordIngest {
           bitField0_ = 0;
           fileData_ = com.google.protobuf.ByteString.EMPTY;
           filePath_ = "";
+          fileSize_ = 0L;
+          footer_ = com.google.protobuf.ByteString.EMPTY;
           return this;
         }
 
@@ -21957,6 +22045,12 @@ public final class RecordIngest {
           }
           if (((from_bitField0_ & 0x00000002) != 0)) {
             result.filePath_ = filePath_;
+          }
+          if (((from_bitField0_ & 0x00000004) != 0)) {
+            result.fileSize_ = fileSize_;
+          }
+          if (((from_bitField0_ & 0x00000008) != 0)) {
+            result.footer_ = footer_;
           }
         }
 
@@ -22012,6 +22106,12 @@ public final class RecordIngest {
             bitField0_ |= 0x00000002;
             onChanged();
           }
+          if (other.getFileSize() != 0L) {
+            setFileSize(other.getFileSize());
+          }
+          if (other.getFooter() != com.google.protobuf.ByteString.EMPTY) {
+            setFooter(other.getFooter());
+          }
           this.mergeUnknownFields(other.getUnknownFields());
           onChanged();
           return this;
@@ -22048,6 +22148,16 @@ public final class RecordIngest {
                   bitField0_ |= 0x00000002;
                   break;
                 } // case 18
+                case 24: {
+                  fileSize_ = input.readInt64();
+                  bitField0_ |= 0x00000004;
+                  break;
+                } // case 24
+                case 34: {
+                  footer_ = input.readBytes();
+                  bitField0_ |= 0x00000008;
+                  break;
+                } // case 34
                 default: {
                   if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                     done = true; // was an endgroup tag
@@ -22165,6 +22275,97 @@ public final class RecordIngest {
           checkByteStringIsUtf8(value);
           filePath_ = value;
           bitField0_ |= 0x00000002;
+          onChanged();
+          return this;
+        }
+
+        private long fileSize_ ;
+        /**
+         * <pre>
+         * The last part only: the size of the whole file. The server checks it and stores the file.
+         * </pre>
+         *
+         * <code>int64 file_size = 3;</code>
+         * @return The fileSize.
+         */
+        @java.lang.Override
+        public long getFileSize() {
+          return fileSize_;
+        }
+        /**
+         * <pre>
+         * The last part only: the size of the whole file. The server checks it and stores the file.
+         * </pre>
+         *
+         * <code>int64 file_size = 3;</code>
+         * @param value The fileSize to set.
+         * @return This builder for chaining.
+         */
+        public Builder setFileSize(long value) {
+
+          fileSize_ = value;
+          bitField0_ |= 0x00000004;
+          onChanged();
+          return this;
+        }
+        /**
+         * <pre>
+         * The last part only: the size of the whole file. The server checks it and stores the file.
+         * </pre>
+         *
+         * <code>int64 file_size = 3;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearFileSize() {
+          bitField0_ = (bitField0_ & ~0x00000004);
+          fileSize_ = 0L;
+          onChanged();
+          return this;
+        }
+
+        private com.google.protobuf.ByteString footer_ = com.google.protobuf.ByteString.EMPTY;
+        /**
+         * <pre>
+         * The last part only: the file's Parquet footer (thrift FileMetaData). The server takes the
+         * file's metrics from it, so the commit reads no file back.
+         * </pre>
+         *
+         * <code>bytes footer = 4;</code>
+         * @return The footer.
+         */
+        @java.lang.Override
+        public com.google.protobuf.ByteString getFooter() {
+          return footer_;
+        }
+        /**
+         * <pre>
+         * The last part only: the file's Parquet footer (thrift FileMetaData). The server takes the
+         * file's metrics from it, so the commit reads no file back.
+         * </pre>
+         *
+         * <code>bytes footer = 4;</code>
+         * @param value The footer to set.
+         * @return This builder for chaining.
+         */
+        public Builder setFooter(com.google.protobuf.ByteString value) {
+          if (value == null) { throw new NullPointerException(); }
+          footer_ = value;
+          bitField0_ |= 0x00000008;
+          onChanged();
+          return this;
+        }
+        /**
+         * <pre>
+         * The last part only: the file's Parquet footer (thrift FileMetaData). The server takes the
+         * file's metrics from it, so the commit reads no file back.
+         * </pre>
+         *
+         * <code>bytes footer = 4;</code>
+         * @return This builder for chaining.
+         */
+        public Builder clearFooter() {
+          bitField0_ = (bitField0_ & ~0x00000008);
+          footer_ = getDefaultInstance().getFooter();
           onChanged();
           return this;
         }
@@ -36483,7 +36684,7 @@ io.olake.iceberg.rpc.RecordIngest.IcebergPayload.IceRecord.FieldValue defaultVal
       " \003(\0132+.io.olake.iceberg.rpc.FilePosition" +
       "Map.Range\032G\n\005Range\022\027\n\017batch_start_idx\030\001 " +
       "\001(\005\022\026\n\016start_position\030\002 \001(\003\022\r\n\005count\030\003 \001" +
-      "(\005\"\266\n\n\014ArrowPayload\022<\n\004type\030\001 \001(\0162..io.o" +
+      "(\005\"\331\n\n\014ArrowPayload\022<\n\004type\030\001 \001(\0162..io.o" +
       "lake.iceberg.rpc.ArrowPayload.PayloadTyp" +
       "e\022=\n\010metadata\030\002 \001(\0132+.io.olake.iceberg.r" +
       "pc.ArrowPayload.Metadata\032\370\002\n\014FileMetadat" +
@@ -36496,75 +36697,76 @@ io.olake.iceberg.rpc.RecordIngest.IcebergPayload.IceRecord.FieldValue defaultVal
       "\013float_value\030\004 \001(\002H\000\022\026\n\014double_value\030\005 \001" +
       "(\001H\000\022\024\n\nbool_value\030\006 \001(\010H\000\022\025\n\013bytes_valu" +
       "e\030\007 \001(\014H\000\022\027\n\rdecimal_value\030\010 \001(\tH\000B\007\n\005va" +
-      "lue\0329\n\021FileUploadRequest\022\021\n\tfile_data\030\001 " +
-      "\001(\014\022\021\n\tfile_path\030\002 \001(\t\032\363\001\n\023DeletionVecto" +
-      "rBatch\022M\n\007entries\030\001 \003(\0132<.io.olake.icebe" +
-      "rg.rpc.ArrowPayload.DeletionVectorBatch." +
-      "Entry\032\214\001\n\005Entry\022\026\n\016data_file_path\030\001 \001(\t\022" +
-      "\021\n\tpositions\030\002 \003(\003\022X\n\020partition_values\030\003" +
-      " \003(\0132>.io.olake.iceberg.rpc.ArrowPayload" +
-      ".FileMetadata.PartitionValue\032\217\003\n\010Metadat" +
-      "a\022\027\n\017dest_table_name\030\001 \001(\t\022\021\n\tthread_id\030" +
-      "\002 \001(\t\022F\n\rfile_metadata\030\003 \003(\0132/.io.olake." +
-      "iceberg.rpc.ArrowPayload.FileMetadata\022N\n" +
-      "\013file_upload\030\004 \001(\01324.io.olake.iceberg.rp" +
-      "c.ArrowPayload.FileUploadRequestH\000\210\001\001\022\017\n" +
-      "\007payload\030\006 \001(\t\022\035\n\020base_snapshot_id\030\007 \001(\003" +
-      "H\001\210\001\001\022U\n\020deletion_vectors\030\010 \001(\01326.io.ola" +
-      "ke.iceberg.rpc.ArrowPayload.DeletionVect" +
-      "orBatchH\002\210\001\001B\016\n\014_file_uploadB\023\n\021_base_sn" +
-      "apshot_idB\023\n\021_deletion_vectors\"k\n\013Payloa" +
-      "dType\022\017\n\013UPLOAD_FILE\020\000\022\027\n\023REGISTER_AND_C" +
-      "OMMIT\020\001\022\016\n\nJSONSCHEMA\020\002\022\014\n\010FILEPATH\020\003\022\024\n" +
-      "\020DELETION_VECTORS\020\004\"\335\001\n\023ArrowIngestRespo" +
-      "nse\022\016\n\006result\030\001 \001(\t\022U\n\016icebergSchemas\030\002 " +
-      "\003(\0132=.io.olake.iceberg.rpc.ArrowIngestRe" +
-      "sponse.IcebergSchemasEntry\022\030\n\013snapshot_i" +
-      "d\030\003 \001(\003H\000\210\001\001\0325\n\023IcebergSchemasEntry\022\013\n\003k" +
-      "ey\030\001 \001(\t\022\r\n\005value\030\002 \001(\t:\0028\001B\016\n\014_snapshot" +
-      "_id\"^\n\025TableIndexScanRequest\022\021\n\tthread_i" +
-      "d\030\001 \001(\t\022\035\n\020from_snapshot_id\030\002 \001(\003H\000\210\001\001B\023" +
-      "\n\021_from_snapshot_id\"\254\001\n\023TableIndexScanBa" +
-      "tch\022@\n\007entries\030\001 \003(\0132/.io.olake.iceberg." +
-      "rpc.TableIndexScanBatch.Entry\022\023\n\013snapsho" +
-      "t_id\030\002 \001(\003\032>\n\005Entry\022\020\n\010olake_id\030\001 \001(\t\022\021\n" +
-      "\tfile_path\030\002 \001(\t\022\020\n\010position\030\003 \001(\003\"x\n\035Mi" +
-      "grateEqualityDeletesRequest\022\021\n\tthread_id" +
-      "\030\001 \001(\t\022D\n\013target_mode\030\002 \001(\0162/.io.olake.i" +
-      "ceberg.rpc.IcebergPayload.DeleteMode\"y\n\036" +
-      "MigrateEqualityDeletesResponse\022\023\n\013snapsh" +
-      "ot_id\030\001 \001(\003\022\036\n\026rewritten_delete_files\030\002 " +
-      "\001(\003\022\"\n\032positional_deletes_written\030\003 \001(\003\"" +
-      "\370\001\n\017ReadRowsRequest\022\021\n\tthread_id\030\001 \001(\t\022=" +
-      "\n\005files\030\002 \003(\0132..io.olake.iceberg.rpc.Rea" +
-      "dRowsRequest.FileRows\022\021\n\tmax_bytes\030\003 \001(\003" +
-      "\032(\n\003Row\022\020\n\010position\030\001 \001(\003\022\017\n\007columns\030\002 \003" +
-      "(\t\032V\n\010FileRows\022\021\n\tfile_path\030\001 \001(\t\0227\n\004row" +
-      "s\030\002 \003(\0132).io.olake.iceberg.rpc.ReadRowsR" +
-      "equest.Row\"\242\002\n\rReadRowsBatch\0225\n\004rows\030\001 \003" +
-      "(\0132\'.io.olake.iceberg.rpc.ReadRowsBatch." +
-      "Row\032\331\001\n\003Row\022\021\n\tfile_path\030\001 \001(\t\022\020\n\010positi" +
-      "on\030\002 \001(\003\022C\n\006values\030\003 \003(\01323.io.olake.iceb" +
-      "erg.rpc.ReadRowsBatch.Row.ValuesEntry\032h\n" +
-      "\013ValuesEntry\022\013\n\003key\030\001 \001(\t\022H\n\005value\030\002 \001(\013" +
-      "29.io.olake.iceberg.rpc.IcebergPayload.I" +
-      "ceRecord.FieldValue:\0028\0012v\n\023RecordIngestS" +
-      "ervice\022_\n\013SendRecords\022$.io.olake.iceberg" +
-      ".rpc.IcebergPayload\032*.io.olake.iceberg.r" +
-      "pc.RecordIngestResponse2q\n\022ArrowIngestSe" +
-      "rvice\022[\n\nIcebergAPI\022\".io.olake.iceberg.r" +
-      "pc.ArrowPayload\032).io.olake.iceberg.rpc.A" +
-      "rrowIngestResponse2\345\002\n\021TableIndexService" +
-      "\022p\n\024ScanTableForIndexing\022+.io.olake.iceb" +
-      "erg.rpc.TableIndexScanRequest\032).io.olake" +
-      ".iceberg.rpc.TableIndexScanBatch0\001\022\203\001\n\026M" +
-      "igrateEqualityDeletes\0223.io.olake.iceberg" +
-      ".rpc.MigrateEqualityDeletesRequest\0324.io." +
-      "olake.iceberg.rpc.MigrateEqualityDeletes" +
-      "Response\022X\n\010ReadRows\022%.io.olake.iceberg." +
-      "rpc.ReadRowsRequest\032#.io.olake.iceberg.r" +
-      "pc.ReadRowsBatch0\001B\035B\014RecordIngestZ\riceb" +
-      "erg/protob\006proto3"
+      "lue\032\\\n\021FileUploadRequest\022\021\n\tfile_data\030\001 " +
+      "\001(\014\022\021\n\tfile_path\030\002 \001(\t\022\021\n\tfile_size\030\003 \001(" +
+      "\003\022\016\n\006footer\030\004 \001(\014\032\363\001\n\023DeletionVectorBatc" +
+      "h\022M\n\007entries\030\001 \003(\0132<.io.olake.iceberg.rp" +
+      "c.ArrowPayload.DeletionVectorBatch.Entry" +
+      "\032\214\001\n\005Entry\022\026\n\016data_file_path\030\001 \001(\t\022\021\n\tpo" +
+      "sitions\030\002 \003(\003\022X\n\020partition_values\030\003 \003(\0132" +
+      ">.io.olake.iceberg.rpc.ArrowPayload.File" +
+      "Metadata.PartitionValue\032\217\003\n\010Metadata\022\027\n\017" +
+      "dest_table_name\030\001 \001(\t\022\021\n\tthread_id\030\002 \001(\t" +
+      "\022F\n\rfile_metadata\030\003 \003(\0132/.io.olake.icebe" +
+      "rg.rpc.ArrowPayload.FileMetadata\022N\n\013file" +
+      "_upload\030\004 \001(\01324.io.olake.iceberg.rpc.Arr" +
+      "owPayload.FileUploadRequestH\000\210\001\001\022\017\n\007payl" +
+      "oad\030\006 \001(\t\022\035\n\020base_snapshot_id\030\007 \001(\003H\001\210\001\001" +
+      "\022U\n\020deletion_vectors\030\010 \001(\01326.io.olake.ic" +
+      "eberg.rpc.ArrowPayload.DeletionVectorBat" +
+      "chH\002\210\001\001B\016\n\014_file_uploadB\023\n\021_base_snapsho" +
+      "t_idB\023\n\021_deletion_vectors\"k\n\013PayloadType" +
+      "\022\017\n\013UPLOAD_FILE\020\000\022\027\n\023REGISTER_AND_COMMIT" +
+      "\020\001\022\016\n\nJSONSCHEMA\020\002\022\014\n\010FILEPATH\020\003\022\024\n\020DELE" +
+      "TION_VECTORS\020\004\"\335\001\n\023ArrowIngestResponse\022\016" +
+      "\n\006result\030\001 \001(\t\022U\n\016icebergSchemas\030\002 \003(\0132=" +
+      ".io.olake.iceberg.rpc.ArrowIngestRespons" +
+      "e.IcebergSchemasEntry\022\030\n\013snapshot_id\030\003 \001" +
+      "(\003H\000\210\001\001\0325\n\023IcebergSchemasEntry\022\013\n\003key\030\001 " +
+      "\001(\t\022\r\n\005value\030\002 \001(\t:\0028\001B\016\n\014_snapshot_id\"^" +
+      "\n\025TableIndexScanRequest\022\021\n\tthread_id\030\001 \001" +
+      "(\t\022\035\n\020from_snapshot_id\030\002 \001(\003H\000\210\001\001B\023\n\021_fr" +
+      "om_snapshot_id\"\254\001\n\023TableIndexScanBatch\022@" +
+      "\n\007entries\030\001 \003(\0132/.io.olake.iceberg.rpc.T" +
+      "ableIndexScanBatch.Entry\022\023\n\013snapshot_id\030" +
+      "\002 \001(\003\032>\n\005Entry\022\020\n\010olake_id\030\001 \001(\t\022\021\n\tfile" +
+      "_path\030\002 \001(\t\022\020\n\010position\030\003 \001(\003\"x\n\035Migrate" +
+      "EqualityDeletesRequest\022\021\n\tthread_id\030\001 \001(" +
+      "\t\022D\n\013target_mode\030\002 \001(\0162/.io.olake.iceber" +
+      "g.rpc.IcebergPayload.DeleteMode\"y\n\036Migra" +
+      "teEqualityDeletesResponse\022\023\n\013snapshot_id" +
+      "\030\001 \001(\003\022\036\n\026rewritten_delete_files\030\002 \001(\003\022\"" +
+      "\n\032positional_deletes_written\030\003 \001(\003\"\370\001\n\017R" +
+      "eadRowsRequest\022\021\n\tthread_id\030\001 \001(\t\022=\n\005fil" +
+      "es\030\002 \003(\0132..io.olake.iceberg.rpc.ReadRows" +
+      "Request.FileRows\022\021\n\tmax_bytes\030\003 \001(\003\032(\n\003R" +
+      "ow\022\020\n\010position\030\001 \001(\003\022\017\n\007columns\030\002 \003(\t\032V\n" +
+      "\010FileRows\022\021\n\tfile_path\030\001 \001(\t\0227\n\004rows\030\002 \003" +
+      "(\0132).io.olake.iceberg.rpc.ReadRowsReques" +
+      "t.Row\"\242\002\n\rReadRowsBatch\0225\n\004rows\030\001 \003(\0132\'." +
+      "io.olake.iceberg.rpc.ReadRowsBatch.Row\032\331" +
+      "\001\n\003Row\022\021\n\tfile_path\030\001 \001(\t\022\020\n\010position\030\002 " +
+      "\001(\003\022C\n\006values\030\003 \003(\01323.io.olake.iceberg.r" +
+      "pc.ReadRowsBatch.Row.ValuesEntry\032h\n\013Valu" +
+      "esEntry\022\013\n\003key\030\001 \001(\t\022H\n\005value\030\002 \001(\01329.io" +
+      ".olake.iceberg.rpc.IcebergPayload.IceRec" +
+      "ord.FieldValue:\0028\0012v\n\023RecordIngestServic" +
+      "e\022_\n\013SendRecords\022$.io.olake.iceberg.rpc." +
+      "IcebergPayload\032*.io.olake.iceberg.rpc.Re" +
+      "cordIngestResponse2q\n\022ArrowIngestService" +
+      "\022[\n\nIcebergAPI\022\".io.olake.iceberg.rpc.Ar" +
+      "rowPayload\032).io.olake.iceberg.rpc.ArrowI" +
+      "ngestResponse2\345\002\n\021TableIndexService\022p\n\024S" +
+      "canTableForIndexing\022+.io.olake.iceberg.r" +
+      "pc.TableIndexScanRequest\032).io.olake.iceb" +
+      "erg.rpc.TableIndexScanBatch0\001\022\203\001\n\026Migrat" +
+      "eEqualityDeletes\0223.io.olake.iceberg.rpc." +
+      "MigrateEqualityDeletesRequest\0324.io.olake" +
+      ".iceberg.rpc.MigrateEqualityDeletesRespo" +
+      "nse\022X\n\010ReadRows\022%.io.olake.iceberg.rpc.R" +
+      "eadRowsRequest\032#.io.olake.iceberg.rpc.Re" +
+      "adRowsBatch0\001B\035B\014RecordIngestZ\riceberg/p" +
+      "rotob\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -36677,7 +36879,7 @@ io.olake.iceberg.rpc.RecordIngest.IcebergPayload.IceRecord.FieldValue defaultVal
     internal_static_io_olake_iceberg_rpc_ArrowPayload_FileUploadRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_olake_iceberg_rpc_ArrowPayload_FileUploadRequest_descriptor,
-        new java.lang.String[] { "FileData", "FilePath", });
+        new java.lang.String[] { "FileData", "FilePath", "FileSize", "Footer", });
     internal_static_io_olake_iceberg_rpc_ArrowPayload_DeletionVectorBatch_descriptor =
       internal_static_io_olake_iceberg_rpc_ArrowPayload_descriptor.getNestedTypes().get(2);
     internal_static_io_olake_iceberg_rpc_ArrowPayload_DeletionVectorBatch_fieldAccessorTable = new

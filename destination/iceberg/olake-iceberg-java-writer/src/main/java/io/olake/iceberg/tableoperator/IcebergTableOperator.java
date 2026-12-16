@@ -27,7 +27,6 @@ import org.apache.iceberg.FileContent;
 import org.apache.iceberg.FileFormat;
 import org.apache.iceberg.FileMetadata;
 import org.apache.iceberg.Metrics;
-import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.PartitionData;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.RowDelta;
@@ -43,8 +42,6 @@ import org.apache.iceberg.exceptions.CommitStateUnknownException;
 import org.apache.iceberg.io.BaseTaskWriter;
 import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
-import org.apache.iceberg.io.FileIO;
-import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.io.WriteResult;
 import org.apache.iceberg.types.Type;
 import org.apache.iceberg.types.Types;
@@ -569,19 +566,13 @@ public class IcebergTableOperator {
     }
   }
 
-     public void registerDataFiles(String threadId, Table table, String filePath,
+     public void registerDataFiles(String threadId, Table table, String filePath, long fileSize, Metrics metrics,
                List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
           try {
-               FileIO fileIO = table.io();
-               MetricsConfig metricsConfig = MetricsConfig.forTable(table);
-
-               InputFile inputFile = fileIO.newInputFile(filePath);
-               Metrics metrics = DataFileMetrics.read(inputFile, metricsConfig);
-
                DataFiles.Builder dataFileBuilder = DataFiles.builder(table.spec())
                          .withPath(filePath)
                          .withFormat(FileFormat.PARQUET)
-                         .withFileSizeInBytes(inputFile.getLength())
+                         .withFileSizeInBytes(fileSize)
                          .withMetrics(metrics);
 
                if (partitionValues != null && !partitionValues.isEmpty()) {
@@ -609,13 +600,9 @@ public class IcebergTableOperator {
           }
      }
 
-     public void registerEqDeleteFiles(String threadId, Table table, String filePath, int equalityFieldId,
+     public void registerEqDeleteFiles(String threadId, Table table, String filePath, long fileSize, int equalityFieldId,
                long recordCount, List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
           try {
-               FileIO fileIO = table.io();
-               InputFile inputFile = fileIO.newInputFile(filePath);
-               long fileSize = inputFile.getLength();
-
                FileMetadata.Builder deleteFileBuilder = FileMetadata.deleteFileBuilder(table.spec())
                          .ofEqualityDeletes(equalityFieldId)
                          .withPath(filePath)
@@ -648,13 +635,9 @@ public class IcebergTableOperator {
           }
      }
 
-     public void registerPosDeleteFiles(String threadId, Table table, String filePath,
+     public void registerPosDeleteFiles(String threadId, Table table, String filePath, long fileSize,
                long recordCount, List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
           try {
-               FileIO fileIO = table.io();
-               InputFile inputFile = fileIO.newInputFile(filePath);
-               long fileSize = inputFile.getLength();
-
                // TODO(REG-1, streaming-upload PR): registered without metrics, so no file_path bounds; a delete Go
                // stamps with the wrong partition (writer.go apply) is never applied. Staging's delete files carried
                // file_path bounds (file-scoped), so they worked. Fix: withMetrics(MetricsConfig.forPositionDelete).
