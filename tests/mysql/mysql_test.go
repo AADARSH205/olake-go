@@ -326,3 +326,15 @@ func TestMySQLCompatibility(t *testing.T) {
 	}
 	testHandler.RunBackwardCompatibility(t)
 }
+
+// TestMySQLClearDestination runs clear-destination on three streams whose destination tables the suite writes
+// itself, on Iceberg and on Parquet, and checks the destination and the state after it clears one stream and after it
+// clears all three (integration.TestClearDestination). MySQL keeps a global state, the binlog position (MySQLGlobalState), with the IDs of the streams it holds.
+func TestMySQLClearDestination(t *testing.T) {
+	t.Parallel()
+	conf := mysqlTestConfig(t)
+	tables := integration.ClearDestinationTables()
+	cfg := integration.NewHandler(t, conf, tables)
+	globalState := map[string]any{"server_id": 1000, "state": map[string]any{"position": map[string]any{"Name": "mysql-bin.000003", "Pos": 4}}}
+	cfg.TestClearDestination(t, globalState)
+}
