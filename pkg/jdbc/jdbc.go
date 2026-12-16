@@ -641,6 +641,51 @@ func MySQLTimeZoneQuery() string {
 	return "SELECT @@session.time_zone, @@global.time_zone, @@system_time_zone"
 }
 
+// mysqlSessionUTCOffset returns the expression for the session's UTC offset, in seconds, at the unix second
+// the at expression gives. FROM_UNIXTIME renders the instant the way the session renders a TIMESTAMP column,
+// and the difference between two DATETIME values involves no time zone, so what is left of the wall clock
+// after taking the instant away is the offset. It is NULL where the server cannot render the instant.
+func mysqlSessionUTCOffset(at string) string {
+	return fmt.Sprintf("TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', FROM_UNIXTIME(%s)) - %s", at, at)
+}
+
+// MySQLSessionUTCOffsetsQuery returns the query for the session's UTC offset, in seconds, at each of the
+// given unix seconds: one row, with one column per instant in the order given.
+func MySQLSessionUTCOffsetsQuery(instants []int64) string {
+	offsets := make([]string, 0, len(instants))
+	for _, instant := range instants {
+		offsets = append(offsets, mysqlSessionUTCOffset(strconv.FormatInt(instant, 10)))
+	}
+	return "SELECT " + strings.Join(offsets, ", ")
+}
+
+// MySQLSessionUTCOffsetStepsLimit is how many steps MySQLSessionUTCOffsetChangesQuery can walk.
+const MySQLSessionUTCOffsetStepsLimit = 100000
+
+// MySQLSessionUTCOffsetChangesQuery returns the query that walks the unix seconds from start to end in
+// steps of step seconds and returns the steps across which the session's UTC offset changes: the two ends of
+// each (lo, hi) and the offset, in seconds, at each end. The last step ends at end. A step with an end the
+// server cannot render is left out. The steps come from a cross join of digits rather than a recursive query,
+// whose depth a session variable caps on MySQL and on MariaDB, so start to end must fit in
+// MySQLSessionUTCOffsetStepsLimit steps.
+func MySQLSessionUTCOffsetChangesQuery(start, end, step int64) string {
+	const digits = "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 " +
+		"UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
+	return fmt.Sprintf(`
+		SELECT steps.lo, steps.hi, %[1]s AS lo_offset, %[2]s AS hi_offset
+		FROM (
+			SELECT series.n * %[5]d + %[3]d AS lo, LEAST(series.n * %[5]d + %[3]d + %[5]d, %[4]d) AS hi
+			FROM (
+				SELECT d0.d + d1.d * 10 + d2.d * 100 + d3.d * 1000 + d4.d * 10000 AS n
+				FROM %[6]s d0 CROSS JOIN %[6]s d1 CROSS JOIN %[6]s d2 CROSS JOIN %[6]s d3 CROSS JOIN %[6]s d4
+			) series
+			WHERE series.n * %[5]d + %[3]d < %[4]d
+		) steps
+		WHERE (%[1]s) <> (%[2]s)
+		ORDER BY steps.lo
+	`, mysqlSessionUTCOffset("steps.lo"), mysqlSessionUTCOffset("steps.hi"), start, end, step, digits)
+}
+
 // MySQLVersion returns the version of the MySQL server
 // It returns the flavor, major and minor version of the MySQL server
 func MySQLVersion(ctx context.Context, client sqlx.QueryerContext) (string, int, int, error) {

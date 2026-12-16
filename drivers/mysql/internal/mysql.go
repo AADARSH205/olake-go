@@ -44,8 +44,9 @@ type MySQL struct {
 	BinlogConn *binlog.Connection
 	streams    []types.StreamInterface
 	state      *types.State // reference to globally present state
-	// effectiveTZ is the resolved timezone (e.g. for CDC binlog TimestampStringLocation).
-	// Derived from config (jdbc_url_params.time_zone) or detected from the DB session.
+	// effectiveTZ is the time zone state older than sessionTimeZoneStateVersion renders CDC TIMESTAMP columns
+	// in, resolved in Setup from jdbc_url_params.time_zone or the server's time zone names. Newer state leaves
+	// it unset and measures the zone from the session instead: see binlogTimeZone.
 	effectiveTZ *time.Location
 	// typeMapping is mysqlTypeToDataTypes for the loaded state version, built once in Setup so the
 	// per-value conversion never rebuilds it.
@@ -137,21 +138,25 @@ func (m *MySQL) Setup(ctx context.Context) error {
 		return fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	var resolved *time.Location
-	if tzOverride := strings.TrimSpace(m.config.JDBCURLParams["time_zone"]); tzOverride != "" {
-		resolved = resolveMySQLTimeZone(tzOverride, tzOverride, tzOverride)
-	}
-	if resolved == nil {
-		query := jdbc.MySQLTimeZoneQuery()
-		var sessionTimezone, globalTimezone, systemTimezone string
-		if err := client.QueryRowxContext(pingCtx, query).Scan(&sessionTimezone, &globalTimezone, &systemTimezone); err != nil {
-			logger.Warnf("mysql timezone detection failed; defaulting to UTC: %s", err)
-			resolved = time.UTC
-		} else {
-			resolved = resolveMySQLTimeZone(sessionTimezone, globalTimezone, systemTimezone)
+	// Older state resolves the zone CDC renders TIMESTAMP columns in from the server's time zone names. From
+	// sessionTimeZoneStateVersion on it is measured from the session when CDC starts: see binlogTimeZone.
+	if constants.LoadedStateVersion < sessionTimeZoneStateVersion {
+		var resolved *time.Location
+		if tzOverride := strings.TrimSpace(m.config.JDBCURLParams["time_zone"]); tzOverride != "" {
+			resolved = resolveMySQLTimeZone(tzOverride, tzOverride, tzOverride)
 		}
+		if resolved == nil {
+			query := jdbc.MySQLTimeZoneQuery()
+			var sessionTimezone, globalTimezone, systemTimezone string
+			if err := client.QueryRowxContext(pingCtx, query).Scan(&sessionTimezone, &globalTimezone, &systemTimezone); err != nil {
+				logger.Warnf("mysql timezone detection failed; defaulting to UTC: %s", err)
+				resolved = time.UTC
+			} else {
+				resolved = resolveMySQLTimeZone(sessionTimezone, globalTimezone, systemTimezone)
+			}
+		}
+		m.effectiveTZ = resolved
 	}
-	m.effectiveTZ = resolved
 
 	m.client = client
 
@@ -351,6 +356,9 @@ func (m *MySQL) Close() error {
 // resolveMySQLTimeZone returns a *time.Location for interpreting TIMESTAMP values (e.g. CDC binlog).
 // Precedence: session > global > system; "SYSTEM" is skipped so the next level is used.
 // Invalid or missing IANA names fall back to UTC.
+// Only state older than sessionTimeZoneStateVersion resolves the zone this way: a name Go cannot load, such as
+// the system zone IST, ends in UTC here while the session renders in the server's zone, and CDC then writes a
+// TIMESTAMP that differs from the one full refresh writes.
 func resolveMySQLTimeZone(sessionTimezone, globalTimezone, systemTimezone string) *time.Location {
 	// Strip surrounding quotes so "'Asia/Tokyo'" or "\"UTC\"" from jdbc params become valid IANA names.
 	normalize := func(s string) string {

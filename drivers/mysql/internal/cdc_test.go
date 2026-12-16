@@ -281,6 +281,7 @@ func TestMySQL_FileRecovery(t *testing.T) {
 
 			// Adopting committed progress does not make file positions portable to another server.
 			mock.ExpectQuery("SELECT @@version").WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow("8.0.36"))
+			expectSessionTimeZone(mock)
 			mock.ExpectQuery("SELECT @@lower_case_table_names").WillReturnRows(sqlmock.NewRows([]string{"lower_case_table_names"}).AddRow(0))
 			mock.ExpectQuery("SELECT @@version").WillReturnRows(sqlmock.NewRows([]string{"version"}).AddRow("8.0.36"))
 			mock.ExpectQuery("SELECT @@server_uuid, @@gtid_mode").WillReturnRows(sqlmock.NewRows([]string{"uuid", "mode"}).AddRow("b", "OFF"))

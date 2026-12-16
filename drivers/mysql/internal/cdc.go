@@ -45,6 +45,17 @@ func (m *MySQL) prepareBinlogConn(ctx context.Context, mySQLGlobalState MySQLGlo
 			fmt.Errorf("invalid mysql port: %d", port))
 	}
 
+	// With no stream left to sync the binlog reader decodes no rows and needs no zone; completed recovery must
+	// not need a live source.
+	timeZone := m.effectiveTZ
+	if len(streamsToSync) > 0 {
+		var err error
+		timeZone, err = m.binlogTimeZone(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	config := &binlog.Config{
 		ServerID:                mySQLGlobalState.ServerID,
 		Flavor:                  flavor,
@@ -53,7 +64,7 @@ func (m *MySQL) prepareBinlogConn(ctx context.Context, mySQLGlobalState MySQLGlo
 		User:                    m.config.Username,
 		Password:                m.config.Password,
 		Charset:                 "utf8mb4",
-		TimestampStringLocation: m.effectiveTZ,
+		TimestampStringLocation: timeZone,
 		VerifyChecksum:          true,
 		HeartbeatPeriod:         30 * time.Second,
 		InitialWaitTime:         time.Duration(m.cdcConfig.InitialWaitTime) * time.Second,

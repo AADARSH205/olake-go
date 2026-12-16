@@ -1,5 +1,5 @@
 {
-  "latest_state_version": 9,
+  "latest_state_version": 10,
   "baselines": [
     {
       "state_version": 0,
@@ -60,6 +60,12 @@
       "release_tag": "v1.2.0",
       "drivers": "*",
       "note": "decimal columns of precision up to 38 map to decimal(p,s) instead of Float64; older state keeps them as Float64"
+    },
+    {
+      "state_version": 10,
+      "release_tag": "v1.2.8",
+      "drivers": "mysql",
+      "note": "MySQL binlog CDC renders TIMESTAMP columns in the time zone measured from the SQL session (its UTC offset over the whole TIMESTAMP range) instead of one resolved from the server's time zone names, which fell back to UTC for a name Go cannot load such as the system zone IST; older state keeps the resolved zone so the TIMESTAMP values an existing job writes do not change"
     }
   ]
 }

@@ -93,8 +93,8 @@ func (c *Connection) initSyncer(ctx context.Context) {
 	if config.SSHClient == nil {
 		syncerConfig.ReadTimeout = 2 * config.HeartbeatPeriod
 	}
-	// For state versions > 1, use the connection's configured timezone.
-	// This ensures consistency between Full Refresh and CDC timestamps.
+	// For state versions > 1, render TIMESTAMP columns in the time zone of the SQL session, as the driver
+	// resolved or measured it. This ensures consistency between Full Refresh and CDC timestamps.
 	// Older versions maintain UTC/Local depending on context for backward compatibility.
 	if constants.LoadedStateVersion > 1 {
 		syncerConfig.TimestampStringLocation = config.TimestampStringLocation

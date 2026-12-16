@@ -53,10 +53,17 @@ import (
 //     * A filter value on a binary column is hex, since JSON cannot carry bytes.
 //     * Older state keeps every one of those as text so existing destination columns do not change type.
 //
-//   - Version 9: (Current Version) Exact decimal columns map to decimal(p,s).
+//   - Version 9: Exact decimal columns map to decimal(p,s).
 //     * A decimal-family column of precision up to 38 maps to decimal(p,s) where it was Float64
 //     * Values and decimal cursors keep the column's exact digits and scale.
 //     * Older state keeps those columns as Float64 so existing destination columns do not change type.
+//
+//   - Version 10: (Current Version) MySQL CDC renders TIMESTAMP columns in the time zone measured from the SQL session.
+//     * Earlier the zone was resolved from the server's time zone names. A name Go cannot load, such as the system
+//       zone IST, fell back to UTC, and CDC wrote a TIMESTAMP that differed from the one Full Refresh wrote.
+//     * Now the UTC offsets the session itself reports over the whole TIMESTAMP range make up the zone, daylight
+//       saving and historical changes included, so CDC and Full Refresh write the same value.
+//     * Older state keeps the resolved zone so the TIMESTAMP values an existing job writes do not change on upgrade.
 
 var (
 	// LatestStateVersion is the current version of the state file format.
