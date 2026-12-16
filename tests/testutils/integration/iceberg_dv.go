@@ -214,7 +214,6 @@ func queryLiveOpTypesByID(ctx context.Context, t *testing.T, spark sql.SparkSess
 
 func countDeleteFilesByFormat(ctx context.Context, t *testing.T, spark sql.SparkSession, fullTableName string, content int, format string) int64 {
 	t.Helper()
-	refreshTable(ctx, t, spark, fullTableName)
 	return countSpark(ctx, t, spark, fmt.Sprintf(
 		"SELECT count(*) as cnt FROM %s.delete_files WHERE content = %d AND file_format = '%s'",
 		fullTableName, content, format,
@@ -226,7 +225,6 @@ func countDeleteFilesByFormat(ctx context.Context, t *testing.T, spark sql.Spark
 // superseded vector was left behind instead of being replaced. Must be 0 on every dv table.
 func duplicateVectorCount(ctx context.Context, t *testing.T, spark sql.SparkSession, fullTableName string) int64 {
 	t.Helper()
-	refreshTable(ctx, t, spark, fullTableName)
 	return countSpark(ctx, t, spark, fmt.Sprintf(`
 		SELECT count(*) as cnt FROM (
 			SELECT referenced_data_file FROM %s.delete_files
@@ -283,7 +281,6 @@ func removedDeleteFileCount(ctx context.Context, t *testing.T, spark sql.SparkSe
 // metadata rather than something OLake or a user ever sets directly.
 func formatVersion(ctx context.Context, t *testing.T, spark sql.SparkSession, fullTableName string) int64 {
 	t.Helper()
-	refreshTable(ctx, t, spark, fullTableName)
 	df, err := spark.Sql(ctx, fmt.Sprintf("SHOW TBLPROPERTIES %s", fullTableName))
 	require.NoError(t, err)
 	rows, err := df.Collect(ctx)

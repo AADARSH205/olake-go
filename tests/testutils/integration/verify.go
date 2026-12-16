@@ -39,7 +39,8 @@ func verifyIcebergTableSkipped(ctx context.Context, t *testing.T, spark sql.Spar
 	t.Helper()
 	query := fmt.Sprintf("SHOW TABLES IN %s.%s LIKE '%s'", testutils.IcebergCatalog, icebergDB, tableName)
 	t.Logf("Executing query: %s", query)
-	const maxRetries = 20
+	// Poll at 1s rather than a fixed 5s, same ~100s budget, so a transient error clears sooner.
+	const maxRetries = 100
 	var err error
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		var frame sql.DataFrame
@@ -60,8 +61,8 @@ func verifyIcebergTableSkipped(ctx context.Context, t *testing.T, spark sql.Spar
 			return
 		}
 		if attempt < maxRetries {
-			t.Logf("Attempt %d/%d: failed to list the Iceberg tables of %s, retrying in 5s: %v", attempt, maxRetries, icebergDB, err)
-			time.Sleep(5 * time.Second)
+			t.Logf("Attempt %d/%d: failed to list the Iceberg tables of %s, retrying in 1s: %v", attempt, maxRetries, icebergDB, err)
+			time.Sleep(time.Second)
 		}
 	}
 	require.NoError(t, err, "failed to list the Iceberg tables of %s after %d attempts", icebergDB, maxRetries)
@@ -74,7 +75,8 @@ func verifyIcebergTableSkipped(ctx context.Context, t *testing.T, spark sql.Spar
 // (transient MinIO or Spark failures), and fails the check only when it persists.
 func verifyParquetTableSkipped(ctx context.Context, t *testing.T, spark sql.SparkSession, parquetDB, tableName string) {
 	t.Helper()
-	const maxRetries = 3
+	// Poll at 1s rather than a fixed 2s, same ~5s budget.
+	const maxRetries = 6
 	var err error
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		viewName := fmt.Sprintf("`%s_view_%d`", tableName, time.Now().UnixNano())
@@ -84,8 +86,8 @@ func verifyParquetTableSkipped(ctx context.Context, t *testing.T, spark sql.Spar
 			return
 		}
 		if attempt < maxRetries {
-			t.Logf("Attempt %d/%d: failed to list the Parquet files of %s, retrying in 2s: %v", attempt, maxRetries, tableName, err)
-			time.Sleep(2 * time.Second)
+			t.Logf("Attempt %d/%d: failed to list the Parquet files of %s, retrying in 1s: %v", attempt, maxRetries, tableName, err)
+			time.Sleep(time.Second)
 		}
 	}
 	require.NoError(t, err, "failed to list the Parquet files of %s after %d attempts", tableName, maxRetries)
@@ -133,8 +135,10 @@ func VerifyIcebergSync(t *testing.T, tableName, icebergDB string, datatypeSchema
 
 	var selectRows []types.Row
 	var queryErr error
-	maxRetries := 20
-	retryDelay := 5 * time.Second
+	// Poll at 1s rather than a fixed 5s, same ~100s budget: right after a commit the snapshot is often
+	// stale on the first attempt, and a 1s poll continues as soon as the rows appear instead of waiting 5s.
+	maxRetries := 100
+	retryDelay := time.Second
 
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		if attempt > 0 {
@@ -403,8 +407,9 @@ func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema
 
 	viewName := fmt.Sprintf("`%s_view_%d`", tableName, time.Now().UnixNano())
 
-	// Retry logic for transient Spark connection issues (e.g., catalog connection pool exhaustion)
-	const maxRetries = 3
+	// Retry logic for transient Spark connection issues (e.g., catalog connection pool exhaustion).
+	// Poll at 1s rather than a fixed 2s, same ~5s budget.
+	const maxRetries = 6
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		err = testutils.CreateParquetView(ctx, t, spark, viewName, parquetDB, tableName)
 		if err == nil {
@@ -416,8 +421,8 @@ func VerifyParquetSync(t *testing.T, tableName, parquetDB string, datatypeSchema
 			return
 		}
 		if attempt < maxRetries {
-			t.Logf("Attempt %d/%d: Failed to create view, retrying in 2s: %v", attempt, maxRetries, err)
-			time.Sleep(2 * time.Second)
+			t.Logf("Attempt %d/%d: Failed to create view, retrying in 1s: %v", attempt, maxRetries, err)
+			time.Sleep(time.Second)
 		}
 	}
 	require.NoError(t, err, "Failed to create temporary view for Parquet files")

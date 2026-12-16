@@ -259,6 +259,7 @@ func DiscoverArgs(flags ...string) []string {
 // RunSync runs one sync of cfg against destinationFile under the suite's own destination prefix
 // and renders a failed run as one error.
 func RunSync(ctx context.Context, t *testing.T, cfg *TestConfig, destinationFile string, useState bool) error {
+	defer TrackPhaseTiming(t, cfg.Driver, "sync")()
 	args := SyncArgs(cfg, useState, destinationFile, "--destination-database-prefix", cfg.UniqueID())
 	code, out, err := RunOlake(ctx, t, cfg, args...)
 	if err != nil || code != 0 {
