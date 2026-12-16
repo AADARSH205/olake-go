@@ -655,14 +655,16 @@ public class IcebergTableOperator {
                InputFile inputFile = fileIO.newInputFile(filePath);
                long fileSize = inputFile.getLength();
 
-               // TODO(REG-1, streaming-upload PR): registered without metrics, so no file_path bounds; a delete Go
-               // stamps with the wrong partition (writer.go apply) is never applied. Staging's delete files carried
-               // file_path bounds (file-scoped), so they worked. Fix: withMetrics(MetricsConfig.forPositionDelete).
+               // The file_path bounds: when both name the same data file, the delete covers only that
+               // file. Without them it covers the whole partition.
+               Metrics metrics = DataFileMetrics.read(inputFile, MetricsConfig.forPositionDelete(table));
+
                FileMetadata.Builder deleteFileBuilder = FileMetadata.deleteFileBuilder(table.spec())
                          .ofPositionDeletes()
                          .withPath(filePath)
                          .withFormat(FileFormat.PARQUET)
                          .withFileSizeInBytes(fileSize)
+                         .withMetrics(metrics)
                          .withRecordCount(recordCount);
 
                if (partitionValues != null && !partitionValues.isEmpty()) {

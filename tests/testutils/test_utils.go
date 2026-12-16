@@ -616,6 +616,8 @@ type StreamSettings struct {
 	PartitionRegex  string
 	FilterConfig    string
 	ExcludedColumns []string
+	// UpdateType is the stream's update_type; "" leaves the one the catalog has.
+	UpdateType string
 	// CursorField is the cursor_field an incremental sync of the stream sets, "primary:fallback"
 	// when it has a fallback. UpdateSelectedStreams does not write it: the incremental cases do.
 	CursorField string
@@ -673,6 +675,9 @@ func UpdateSelectedStreams(config *TestConfig, namespace string, selections []St
 			stream["normalization"] = true
 			stream["partition_regex"] = selection.PartitionRegex
 			stream["filter_config"] = filter
+			if selection.UpdateType != "" {
+				stream["update_type"] = selection.UpdateType
+			}
 			excluded := make(map[string]bool, len(selection.ExcludedColumns))
 			for _, column := range selection.ExcludedColumns {
 				if column != "" {

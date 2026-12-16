@@ -183,6 +183,55 @@ func TestWriterEqualityDeletes(t *testing.T) {
 	assert.Equal(t, []string{"0"}, columnStrings(t, rows, "pos"), "a's first copy, row 0 of this unit's file")
 }
 
+// One unit changes two keys twice, with a new data file in between, so its deletes hit two data
+// files of one partition: equality mode writes a delete file per data file, position mode one per
+// partition, deletion-vector mode a vector per data file.
+func TestWriterPositionDeleteGranularity(t *testing.T) {
+	for mode, perDataFile := range map[types.UpdateType]bool{
+		types.UpdateTypeEquality: true, types.UpdateTypePosition: false, types.UpdateTypeDeletionVector: true,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newFakeJava()
+			if mode == types.UpdateTypeDeletionVector {
+				f.description.FormatVersion = 3
+			}
+			table := openFake(t, fakeDestination(t, f), fakeSettings(mode))
+			ctx := context.Background()
+			w, _ := newFakeWriter(t, table, destination.WriterOptions{ID: "cdc-1"})
+			require.NoError(t, w.Write(ctx, fakeRows(t, table, "a:u:1")))
+			first, _, err := w.earlier("a", false)
+			require.NoError(t, err)
+			require.NoError(t, w.data.Flush(ctx, []string{first.loc.FilePath}))
+			require.NoError(t, w.Write(ctx, fakeRows(t, table, "b:u:2")))
+			require.NoError(t, w.Write(ctx, fakeRows(t, table, "a:u:10", "b:u:20")))
+			require.NoError(t, w.Commit(ctx, cdcState(false, "9")))
+
+			c := f.commits()[0]
+			var data []string
+			for _, m := range filesOf(c, "data") {
+				data = append(data, m.GetFilePath())
+			}
+			slices.Sort(data)
+			require.Len(t, data, 2)
+			var deletes [][]string // the data files each delete file, or vector, points at
+			for _, m := range filesOf(c, "positionalDelete") {
+				rows, _ := committedFile(t, f, m)
+				deletes = append(deletes, columnStrings(t, rows, "file_path"))
+			}
+			for _, p := range f.arrow {
+				for _, e := range p.GetMetadata().GetDeletionVectors().GetEntries() {
+					deletes = append(deletes, []string{e.GetDataFilePath()})
+				}
+			}
+			want := [][]string{data}
+			if perDataFile {
+				want = [][]string{{data[0]}, {data[1]}}
+			}
+			assert.ElementsMatch(t, want, deletes)
+		})
+	}
+}
+
 // The insert window: open, a c of a key the table holds replaces it; an unmatched update is
 // stored as an insert when the stream asks for it.
 func TestWriterOpPatching(t *testing.T) {

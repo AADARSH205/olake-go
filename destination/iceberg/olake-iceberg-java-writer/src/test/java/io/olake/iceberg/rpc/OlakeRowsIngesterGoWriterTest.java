@@ -11,16 +11,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
+import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.types.Types;
+import org.apache.iceberg.util.ContentFileUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.olake.iceberg.rpc.RecordIngest.ArrowPayload;
 import io.olake.iceberg.rpc.RecordIngest.IcebergField;
 import io.olake.iceberg.rpc.RecordIngest.IcebergPayload;
 import io.olake.iceberg.rpc.RecordIngest.PartitionSpecField;
@@ -214,6 +219,28 @@ class OlakeRowsIngesterGoWriterTest {
 
         assertTrue(error.contains("Cannot change column type"), error);
         assertEquals(Types.LongType.get(), goWriter.table().schema().findField("age").type());
+    }
+
+    @Test
+    @DisplayName("a position delete file of one data file covers that file, not its whole partition")
+    void positionDeleteFileCoversItsDataFile() throws Exception {
+        goWriter.getOrCreateTable(THREAD, EQ, FakeGoWriter.fields("name", "string"));
+        String data = goWriter.uploadNew(THREAD, "data", goWriter.dataFile(goWriter.table(), 3, Map.of("name", "x")));
+        GenericRecord firstRow = GenericRecord.create(DeleteSchemaUtil.pathPosSchema());
+        firstRow.setField("file_path", data);
+        firstRow.setField("pos", 0L);
+        String delete = goWriter.uploadNew(THREAD, "positionalDelete",
+                goWriter.parquet(firstRow.struct().asSchema(), List.of(firstRow), 4096));
+        goWriter.arrow(FakeGoWriter.commit(THREAD, "{}", null,
+                file("data", data, 3), file("positionalDelete", delete, 1)));
+
+        Table table = goWriter.table();
+        DeleteFile committed = table.currentSnapshot().addedDeleteFiles(table.io()).iterator().next();
+        assertEquals(data, ContentFileUtil.referencedDataFileLocation(committed));
+    }
+
+    private static ArrowPayload.FileMetadata file(String type, String path, long rows) {
+        return ArrowPayload.FileMetadata.newBuilder().setFileType(type).setFilePath(path).setRecordCount(rows).build();
     }
 
     @Test
