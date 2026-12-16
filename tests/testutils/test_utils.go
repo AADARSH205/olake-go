@@ -806,9 +806,10 @@ type StreamSelection struct {
 }
 
 // UpdateSelectedStreams rewrites selected_streams so only the given streams stay selected, with
-// each stream's own normalization (on unless the stream turns it off), partition regex, filter config, text filter
-// and excluded columns applied. It must be one edit for all streams: it replaces the namespace's selection, so a
-// second call for another stream would drop the first. A stream missing from selected_streams is an error.
+// each stream's own normalization (on unless the stream turns it off), partition regex, filter config and excluded
+// columns applied; it leaves the stream's text filter ("filter") as the catalog render wrote it. It must be one edit for
+// all streams: it replaces the namespace's selection, so a second call for another stream would drop the first. A
+// stream missing from selected_streams is an error.
 func UpdateSelectedStreams(config *TestConfig, namespace string, selections []StreamSelection) error {
 	if len(selections) == 0 {
 		return nil
