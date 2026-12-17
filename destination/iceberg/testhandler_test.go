@@ -6,8 +6,6 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/datazip-inc/olake/constants"
 	"github.com/datazip-inc/olake/destination/destinationtest"
@@ -16,14 +14,10 @@ import (
 	"github.com/datazip-inc/olake/utils/testutils/testhandler"
 )
 
-// sharedJVM connects a test to the writer JVM every unit test shares, with the client options startServer uses. Get
-// the JVM ready first with testhandler's Destination(destinationtest.IcebergJVM), which also gives the test a namespace.
+// sharedJVM connects a test to the writer JVM every unit test shares. Get the JVM ready first with testhandler's
+// Destination(destinationtest.IcebergJVM), which also gives the test a namespace.
 func sharedJVM(t *testing.T) *serverInstance {
-	conn, err := grpc.NewClient(destinationtest.IcebergJVMAddr(),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := destinationtest.IcebergJVMConn(t)
 	return &serverInstance{
 		conn: conn,
 		clients: grpcClients{
