@@ -67,9 +67,8 @@ func TestTableSettingsNormalized(t *testing.T) {
 	for _, f := range got.Schema.Fields() {
 		assert.False(t, f.HasMetadata(), "no field IDs before the engine opens the table")
 	}
-	assert.Equal(t, "Created At", got.SourceNames["created_at"])
-	assert.Equal(t, "Name", got.SourceNames["name"])
-	assert.Equal(t, constants.OlakeID, got.SourceNames[constants.OlakeID])
+	assert.Equal(t, "created_at", got.ResolveColumn("Created At"))
+	assert.Equal(t, constants.OlakeID, got.ResolveColumn(constants.OlakeID))
 }
 
 func TestTableSettingsUpsertAndDefaults(t *testing.T) {
@@ -92,7 +91,19 @@ func TestTableSettingsSourceColumnNames(t *testing.T) {
 	got, err := tableSettings(s)
 	require.NoError(t, err)
 	assert.Len(t, got.Schema.FieldIndices("Mixed Case"), 1)
-	assert.Equal(t, "Mixed Case", got.SourceNames["Mixed Case"])
+	assert.Equal(t, "Mixed Case", got.ResolveColumn("Mixed Case"))
+}
+
+// A column the source adds after discover follows the stream's setting, also when no discovered
+// column shows which one it is: id and val are named the same either way.
+func TestTableSettingsResolvesColumnAddedAfterDiscover(t *testing.T) {
+	for keepSourceNames, want := range map[bool]string{true: "NewCol", false: "newcol"} {
+		s := testStream("added", map[string]types.DataType{"id": types.Int64, "val": types.String})
+		s.StreamMetadata.UseSourceColumnNames = keepSourceNames
+		got, err := tableSettings(s)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.ResolveColumn("NewCol"), "use_source_column_names=%t", keepSourceNames)
+	}
 }
 
 func TestTableSettingsSelectedColumns(t *testing.T) {

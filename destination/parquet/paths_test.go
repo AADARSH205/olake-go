@@ -172,14 +172,9 @@ func (c pathCase) todayValues(t *testing.T, r row) map[string]any {
 
 func (c pathCase) settings() destination.TableSettings {
 	resolve := c.resolve()
-	names := map[string]string{constants.OlakeID: constants.OlakeID, constants.OlakeTimestamp: constants.OlakeTimestamp}
-	for i, f := range c.fields {
-		names[f.Name] = c.sources[i]
-	}
 	return destination.TableSettings{
 		PartitionRegex: c.template,
 		Partition:      pipelinePartitionFields(c.template, resolve),
-		SourceNames:    names,
 		Raw:            c.sourceKeys,
 	}
 }

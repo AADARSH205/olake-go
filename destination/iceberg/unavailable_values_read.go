@@ -16,7 +16,6 @@ import (
 	"github.com/datazip-inc/olake/destination"
 	"github.com/datazip-inc/olake/destination/iceberg/proto"
 	"github.com/datazip-inc/olake/types"
-	"github.com/datazip-inc/olake/utils"
 )
 
 // firstReadRows caps a thread's first read, before it knows how big its rows are. Java loads the pages of all
@@ -34,31 +33,10 @@ type columnNames struct {
 	resolve func(source string) string
 }
 
-// columnNamesOf builds columnNames from a table's settings: the reverse of SourceNames. A source
-// column SourceNames lacks (the source added it after discover) is named the way the discovered
-// columns are: as it is when the stream keeps source names, which a discovered column shows by
-// keeping a name Reformat would change, else Reformat's name, the default.
+// columnNamesOf takes columnNames from a table's settings. resolve is the stream's own rule, so a
+// column the source added after discover is read under the name convert wrote it with.
 func columnNamesOf(settings destination.TableSettings) columnNames {
-	byName := make(map[string]string, len(settings.SourceNames))
-	keepsSourceNames := false
-	for dest, source := range settings.SourceNames {
-		byName[source] = dest
-		if dest == source && utils.Reformat(source) != source {
-			keepsSourceNames = true
-		}
-	}
-	return columnNames{
-		raw: settings.Raw,
-		resolve: func(source string) string {
-			if dest, ok := byName[source]; ok {
-				return dest
-			}
-			if keepsSourceNames {
-				return source
-			}
-			return utils.Reformat(source)
-		},
-	}
+	return columnNames{raw: settings.Raw, resolve: settings.ResolveColumn}
 }
 
 // pendingRead is one stored row to read: the row it is the previous version of, where that version is
