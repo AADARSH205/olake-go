@@ -56,7 +56,7 @@ func (t *Thread) toArrow(ctx context.Context, rows []types.RawRecord) ([]arrow.R
 	start := time.Now()
 	recs, misfit, err := t.buildChunks(T, cols, chunks)
 	t.metrics.since(&t.metrics.build, start)
-	if err != nil || misfit == "" {
+	if err != nil || misfit == nil {
 		return recs, err
 	}
 
@@ -83,10 +83,10 @@ func (t *Thread) toArrow(ctx context.Context, rows []types.RawRecord) ([]arrow.R
 	start = time.Now()
 	recs, misfit, err = t.buildChunks(S, newColumns(S), chunks)
 	t.metrics.since(&t.metrics.build, start)
-	if err == nil && misfit != "" {
+	if err == nil && misfit != nil {
 		// S holds every detected column, same type or wider, unless the engine answered with a
 		// schema that ignores the proposal: a retry can't fix it.
-		err = fmt.Errorf("batch doesn't fit the evolved schema: column [%s]", misfit)
+		err = fmt.Errorf("batch doesn't fit the evolved schema: column [%s]", *misfit)
 	}
 	return recs, err
 }
@@ -129,27 +129,28 @@ func (t *Thread) parallel(n int, fn func(c int) error) error {
 
 // buildChunks builds one record per chunk, in parallel. A chunk stops at its first row S can't
 // hold, and the others stop at their next row; the first such column in chunk order is returned
-// as misfit and every record built is released.
+// as misfit and every record built is released. misfit is nil when every row fits: a pointer, not a
+// name, because a source column can be named "".
 func (t *Thread) buildChunks(S *arrow.Schema, cols *columns, chunks [][]types.RawRecord,
-) (_ []arrow.RecordBatch, misfit string, _ error) {
+) (_ []arrow.RecordBatch, misfit *string, _ error) {
 	recs := make([]arrow.RecordBatch, len(chunks))
-	misfits := make([]string, len(chunks))
+	misfits := make([]*string, len(chunks))
 	var stop atomic.Bool
 	err := t.parallel(len(chunks), func(c int) (err error) {
 		recs[c], misfits[c], err = t.buildChunk(S, cols, chunks[c], &stop)
 		return err
 	})
 	for _, m := range misfits {
-		if m != "" {
+		if m != nil {
 			misfit = m
 			break
 		}
 	}
-	if err != nil || misfit != "" {
+	if err != nil || misfit != nil {
 		releaseRecords(recs)
 		return nil, misfit, err
 	}
-	return recs, "", nil
+	return recs, nil, nil
 }
 
 // buildChunk appends each row's values straight to S's builders, with no per-row map. A row with
@@ -160,15 +161,16 @@ func (t *Thread) buildChunks(S *arrow.Schema, cols *columns, chunks [][]types.Ra
 // columns a row filled, and the rest get a null. A row's OLake columns go first, so they win over a
 // source column of the same name.
 func (t *Thread) buildChunk(S *arrow.Schema, cols *columns, rows []types.RawRecord, stop *atomic.Bool,
-) (arrow.RecordBatch, string, error) {
+) (arrow.RecordBatch, *string, error) {
 	rb := array.NewRecordBuilder(t.pool.mem, S)
 	defer rb.Release()
 	rb.Reserve(len(rows))
 	set := make([]bool, len(cols.fields))                     // the columns this row filled
 	olakeCol, sourceCol := map[string]int{}, map[string]int{} // key → column, -1 if S lacks it
 	same := func(k string) string { return k }
-	// fill appends a row's non-nil values; misfit names a column S lacks or a value can't go in.
-	fill := func(values map[string]any, name func(string) string, colOf map[string]int) (string, error) {
+	// fill appends a row's non-nil values. It returns the name of a column S lacks or a value can't go
+	// in, nil when the whole row fits.
+	fill := func(values map[string]any, name func(string) string, colOf map[string]int) (*string, error) {
 		for k, v := range values {
 			if v == nil {
 				continue
@@ -182,33 +184,34 @@ func (t *Thread) buildChunk(S *arrow.Schema, cols *columns, rows []types.RawReco
 				colOf[k] = i
 			}
 			if i < 0 {
-				return name(k), nil
+				missing := name(k)
+				return &missing, nil
 			}
 			if set[i] {
 				continue // this row already filled the column
 			}
 			bad, err := appendValue(rb.Field(i), cols, i, v)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 			if bad {
-				return cols.fields[i].Name, nil
+				return &cols.fields[i].Name, nil
 			}
 			set[i] = true
 		}
-		return "", nil
+		return nil, nil
 	}
 	for r := range rows {
 		if stop.Load() {
-			return nil, "", nil // another chunk found a misfit: this batch is built again
+			return nil, nil, nil // another chunk found a misfit: this batch is built again
 		}
 		clear(set)
 		misfit, err := fill(rows[r].OlakeColumns, same, olakeCol)
-		if misfit == "" && err == nil {
+		if misfit == nil && err == nil {
 			misfit, err = fill(rows[r].Data, t.stream.resolve, sourceCol)
 		}
-		if misfit != "" || err != nil {
-			if misfit != "" {
+		if misfit != nil || err != nil {
+			if misfit != nil {
 				stop.Store(true)
 			}
 			return nil, misfit, err
@@ -219,7 +222,7 @@ func (t *Thread) buildChunk(S *arrow.Schema, cols *columns, rows []types.RawReco
 			}
 		}
 	}
-	return rb.NewRecordBatch(), "", nil // its Schema() is S; with T, the pointer the table published
+	return rb.NewRecordBatch(), nil, nil // its Schema() is S; with T, the pointer the table published
 }
 
 // appendValue appends v to column i: flattened (nested values as JSON text), checked with fits and

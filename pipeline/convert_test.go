@@ -436,6 +436,36 @@ func TestOptimisticBuildWiderColumn(t *testing.T) {
 	assert.Equal(t, int64(1<<40), got[1]["n"])
 }
 
+// A source column can be named "" (a CSV exported with its index). It must count as a column T lacks,
+// or as one a value doesn't fit, never as "the row fits": that would commit half-filled rows.
+func TestOptimisticBuildEmptyColumnName(t *testing.T) {
+	cases := []struct {
+		name  string
+		cols  map[string]types.DataType
+		value any
+	}{
+		{"the table lacks the column",
+			map[string]types.DataType{"id": types.Int64, "a": types.String, "b": types.String}, int64(1)},
+		{"the value does not fit the column",
+			map[string]types.DataType{"id": types.Int64, "a": types.String, "b": types.String, "": types.Int64}, "text"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []types.RawRecord
+			for i := range 200 { // map order is random: many rows, so a lost value shows on every run
+				rows = append(rows, row(i, "r", map[string]any{"id": int64(i), "a": "a", "b": "b", "": tc.value}))
+			}
+			got := committedRows(runV2(t, &fakeEngine{}, testStream("emptyname", tc.cols), 1000, rows))
+			require.Len(t, got, len(rows))
+			for _, r := range got {
+				for _, col := range []string{"id", "a", "b", ""} {
+					require.NotNil(t, r[col], "column %q lost its value", col)
+				}
+			}
+		})
+	}
+}
+
 func TestOptimisticBuildMisfitAfterEvolve(t *testing.T) {
 	e := &fakeEngine{ignoreAsk: true} // answers with the old schema, without an error
 	s := testStream("misfit", map[string]types.DataType{"n": types.Int32})
