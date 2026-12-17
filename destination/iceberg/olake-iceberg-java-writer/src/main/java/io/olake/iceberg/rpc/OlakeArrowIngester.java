@@ -122,7 +122,7 @@ public class OlakeArrowIngester extends ArrowIngestServiceGrpc.ArrowIngestServic
                             }
                             case FILE_TYPE_DATA -> {
                                 session.op.registerDataFiles(threadId, session.icebergTable, filePath,
-                                        fileMeta.getPartitionValuesList());
+                                        fileMeta.getPartitionValuesList(), fileMeta.getNanValueCountsMap());
                                 dataFileCount++;
                             }
                             default -> LOGGER.warn("{} Unknown file type '{}' for path: {}", requestId, fileType, filePath);

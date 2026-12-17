@@ -638,6 +638,7 @@ func fileMetadata(files []filewriter.FileInfo) ([]*proto.ArrowPayload_FileMetada
 			FilePath:        f.Path,
 			RecordCount:     f.Rows,
 			PartitionValues: values,
+			NanValueCounts:  f.NaNs,
 		}
 		out = append(out, m)
 	}

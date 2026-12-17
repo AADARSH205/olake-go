@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -73,6 +75,56 @@ func TestRoundTripNaN(t *testing.T) {
 		if got := column(t, tbl, f.Name); !array.ApproxEqual(rec.Column(i), got, array.WithNaNsEqual(true)) {
 			t.Errorf("column %s: got %v, want %v", f.Name, got, rec.Column(i))
 		}
+	}
+}
+
+// A file's NaN counts cover every record and row group, skip null slots and keep a zero for a float
+// column without NaN. Columns that aren't floats have none.
+func TestNaNCounts(t *testing.T) {
+	float32s, float64s := arrow.PrimitiveTypes.Float32, arrow.PrimitiveTypes.Float64
+	s := arrow.NewSchema([]arrow.Field{
+		idField,
+		withID(arrow.Field{Name: "f64", Type: float64s, Nullable: true}, 2),
+		withID(arrow.Field{Name: "f32", Type: float32s, Nullable: true}, 3),
+		withID(arrow.Field{Name: "nan_under_null", Type: float64s, Nullable: true}, 4),
+	}, nil)
+	st := newStore()
+	w := New(Spec{Kind: Data, NewOutput: st.newOutput})
+	for start := 1; start <= 100; start += 50 { // two records, a row group each
+		b := array.NewRecordBuilder(memory.DefaultAllocator, s)
+		for i := start; i < start+50; i++ {
+			v := float64(i)
+			if i%5 == 0 {
+				v = math.NaN()
+			}
+			b.Field(0).(*array.StringBuilder).Append(strconv.Itoa(i))
+			b.Field(1).(*array.Float64Builder).Append(v)
+			b.Field(2).(*array.Float32Builder).Append(float32(v))
+			b.Field(3).(*array.Float64Builder).AppendValues([]float64{v}, []bool{i%5 != 0})
+		}
+		rec := b.NewRecordBatch()
+		b.Release()
+		// A slice: the counts must follow its offset, not the record's whole buffer.
+		for _, part := range []arrow.RecordBatch{rec.NewSlice(0, 7), rec.NewSlice(7, rec.NumRows())} {
+			if _, err := w.Write(context.Background(), Partition{}, part); err != nil {
+				t.Fatal(err)
+			}
+			part.Release()
+		}
+		rec.Release()
+		if _, err := w.flushLargestRowGroup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := w.Close(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("got %d files, want 1", len(files))
+	}
+	if want := map[int32]int64{2: 20, 3: 20, 4: 0}; !maps.Equal(files[0].NaNs, want) {
+		t.Errorf("NaN counts %v, want %v", files[0].NaNs, want)
 	}
 }
 

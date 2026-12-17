@@ -570,13 +570,13 @@ public class IcebergTableOperator {
   }
 
      public void registerDataFiles(String threadId, Table table, String filePath,
-               List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
+               List<ArrowPayload.FileMetadata.PartitionValue> partitionValues, Map<Integer, Long> nanCounts) {
           try {
                FileIO fileIO = table.io();
                MetricsConfig metricsConfig = MetricsConfig.forTable(table);
 
                InputFile inputFile = fileIO.newInputFile(filePath);
-               Metrics metrics = DataFileMetrics.read(inputFile, metricsConfig);
+               Metrics metrics = DataFileMetrics.read(inputFile, metricsConfig, nanCounts);
 
                DataFiles.Builder dataFileBuilder = DataFiles.builder(table.spec())
                          .withPath(filePath)
@@ -657,7 +657,7 @@ public class IcebergTableOperator {
 
                // The file_path bounds: when both name the same data file, the delete covers only that
                // file. Without them it covers the whole partition.
-               Metrics metrics = DataFileMetrics.read(inputFile, MetricsConfig.forPositionDelete(table));
+               Metrics metrics = DataFileMetrics.read(inputFile, MetricsConfig.forPositionDelete(table), Map.of());
 
                FileMetadata.Builder deleteFileBuilder = FileMetadata.deleteFileBuilder(table.spec())
                          .ofPositionDeletes()

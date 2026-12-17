@@ -88,6 +88,8 @@ type FileInfo struct {
 	Partition Partition
 	Rows      int64
 	Bytes     int64
+	// NaNs is the NaN values of each float column, by Iceberg field ID; nil without field IDs.
+	NaNs map[int32]int64
 }
 
 // Position is one row to delete. PositionDelete kind only.
@@ -435,7 +437,7 @@ func (w *FileWriter) closeFile(ctx context.Context, f *openFile) error {
 	if err != nil { // the file's rows are lost
 		return w.fail(fmt.Errorf("failed to close %s file %s: %w", w.spec.Kind, f.info.Path, err))
 	}
-	f.info.Rows, f.info.Bytes = rows, n
+	f.info.Rows, f.info.Bytes, f.info.NaNs = rows, n, f.file.NaNCounts()
 	w.done = append(w.done, f.info)
 	return nil
 }

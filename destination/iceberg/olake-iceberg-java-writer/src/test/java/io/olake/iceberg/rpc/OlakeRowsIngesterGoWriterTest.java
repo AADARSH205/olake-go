@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.Schema;
@@ -237,6 +238,20 @@ class OlakeRowsIngesterGoWriterTest {
         Table table = goWriter.table();
         DeleteFile committed = table.currentSnapshot().addedDeleteFiles(table.io()).iterator().next();
         assertEquals(data, ContentFileUtil.referencedDataFileLocation(committed));
+    }
+
+    @Test
+    @DisplayName("the NaN counts sent with a data file reach the table's metadata")
+    void registersNanCounts() throws Exception {
+        goWriter.getOrCreateTable(THREAD, EQ, FakeGoWriter.fields("price", "double"));
+        String data = goWriter.uploadNew(THREAD, "data", goWriter.dataFile(goWriter.table(), 3, Map.of("price", Double.NaN)));
+        int price = goWriter.table().schema().findField("price").fieldId();
+        goWriter.arrow(FakeGoWriter.commit(THREAD, "{}", null,
+                file("data", data, 3).toBuilder().putNanValueCounts(price, 3).build()));
+
+        Table table = goWriter.table();
+        DataFile committed = table.currentSnapshot().addedDataFiles(table.io()).iterator().next();
+        assertEquals(Map.of(price, 3L), committed.nanValueCounts());
     }
 
     private static ArrowPayload.FileMetadata file(String type, String path, long rows) {

@@ -17,8 +17,10 @@ import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.expressions.Expressions;
 import org.apache.iceberg.expressions.InclusiveMetricsEvaluator;
+import org.apache.iceberg.expressions.StrictMetricsEvaluator;
 import org.apache.iceberg.types.Conversions;
 import org.apache.iceberg.types.Types;
+import org.apache.parquet.bytes.BytesUtils;
 import org.apache.parquet.column.Encoding;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.hadoop.metadata.BlockMetaData;
@@ -75,12 +77,41 @@ class DataFileMetricsTest {
         assertFalse(mayHold(metrics, "doc", "zz"));
     }
 
+    // The footer of a column holding 1 to 99 and some NaN: min/max leave NaN out, nothing counts it.
+    @Test
+    @DisplayName("NaN counts stop a delete from dropping a file that also holds NaN rows")
+    void nanCountsKeepFileFromWholeDelete() {
+        PrimitiveType type = org.apache.parquet.schema.Types.optional(PrimitiveTypeName.DOUBLE).id(1).named("f");
+        Statistics<?> stats = Statistics.getBuilderForReading(type).withNumNulls(0)
+                .withMin(BytesUtils.longToBytes(Double.doubleToLongBits(1)))
+                .withMax(BytesUtils.longToBytes(Double.doubleToLongBits(99))).build();
+        ParquetMetadata footer = new ParquetMetadata(
+                new FileMetaData(new MessageType("table", type), Map.of(), "test"),
+                List.of(rowGroup(ColumnChunkMetaData.get(ColumnPath.get("f"), type, CompressionCodecName.ZSTD, null,
+                        Set.of(Encoding.PLAIN), stats, 4, 0, ROWS, 100, 100))));
+
+        // Field 9 is a column the footer does not have: its count is not registered.
+        Metrics counted = DataFileMetrics.fromFooter(footer, MetricsConfig.getDefault(), Map.of(1, 2L, 9, 0L));
+        assertEquals(Map.of(1, 2L), counted.nanValueCounts());
+        assertTrue(counted.upperBounds().containsKey(1), "the bounds stay");
+        assertFalse(dropsWholeFile(counted), "the NaN rows don't match f < 1000");
+
+        Metrics noNaN = DataFileMetrics.fromFooter(footer, MetricsConfig.getDefault(), Map.of(1, 0L));
+        assertTrue(dropsWholeFile(noNaN), "every row matches");
+    }
+
+    /** Whether DELETE WHERE f < 1000 may remove the file without reading it. */
+    private static boolean dropsWholeFile(Metrics metrics) {
+        Schema schema = new Schema(Types.NestedField.optional(1, "f", Types.DoubleType.get()));
+        return new StrictMetricsEvaluator(schema, Expressions.lessThan("f", 1000.0)).eval(dataFile(metrics));
+    }
+
     private static Metrics metrics(BlockMetaData... rowGroups) {
         MessageTypeBuilder schema = org.apache.parquet.schema.Types.buildMessage();
         MessageType type = schema.addFields(column("doc"), column("name")).named("table");
         return DataFileMetrics.fromFooter(
                 new ParquetMetadata(new FileMetaData(type, Map.of(), "test"), List.of(rowGroups)),
-                MetricsConfig.getDefault());
+                MetricsConfig.getDefault(), Map.of());
     }
 
     private static PrimitiveType column(String name) {
@@ -113,8 +144,11 @@ class DataFileMetricsTest {
     }
 
     private static boolean mayHold(Metrics metrics, String column, String value) {
-        DataFile file = DataFiles.builder(PartitionSpec.unpartitioned()).withPath("file.parquet")
+        return new InclusiveMetricsEvaluator(SCHEMA, Expressions.equal(column, value)).eval(dataFile(metrics));
+    }
+
+    private static DataFile dataFile(Metrics metrics) {
+        return DataFiles.builder(PartitionSpec.unpartitioned()).withPath("file.parquet")
                 .withFormat(FileFormat.PARQUET).withFileSizeInBytes(100).withMetrics(metrics).build();
-        return new InclusiveMetricsEvaluator(SCHEMA, Expressions.equal(column, value)).eval(file);
     }
 }

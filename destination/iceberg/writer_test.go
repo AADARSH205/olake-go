@@ -785,7 +785,8 @@ func TestWriterRecoverWithoutIndex(t *testing.T) {
 // fileMetadata turns the unit's files into REGISTER_AND_COMMIT's FileMetadata.
 func TestFileMetadata(t *testing.T) {
 	files := []filewriter.FileInfo{
-		{Path: "d1", Kind: filewriter.Data, Rows: 3, Partition: filewriter.Partition{Values: []any{int32(7), "x", nil}}},
+		{Path: "d1", Kind: filewriter.Data, Rows: 3, NaNs: map[int32]int64{4: 2, 5: 0},
+			Partition: filewriter.Partition{Values: []any{int32(7), "x", nil}}},
 		{Path: "e1", Kind: filewriter.EqualityDelete, Rows: 2},
 		{Path: "p1", Kind: filewriter.PositionDelete, Rows: 1},
 	}
@@ -795,6 +796,7 @@ func TestFileMetadata(t *testing.T) {
 	assert.Equal(t, []string{"data", "equalityDelete", "positionalDelete"},
 		[]string{out[0].GetFileType(), out[1].GetFileType(), out[2].GetFileType()})
 	assert.Equal(t, int64(3), out[0].GetRecordCount())
+	assert.Equal(t, map[int32]int64{4: 2, 5: 0}, out[0].GetNanValueCounts(), "a zero count is sent too")
 	require.Len(t, out[0].GetPartitionValues(), 3)
 	assert.Equal(t, int32(7), out[0].GetPartitionValues()[0].GetIntValue())
 	assert.Nil(t, out[0].GetPartitionValues()[2].GetValue(), "a null partition value is unset")

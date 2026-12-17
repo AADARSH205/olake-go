@@ -23,36 +23,41 @@ import org.apache.parquet.schema.Type;
 import io.olake.iceberg.tableIndex.RowReader;
 
 /**
- * Iceberg metrics of a Parquet data file written by Go, read from its footer.
+ * Iceberg metrics of a Parquet data file written by Go: read from its footer, plus the NaN counts Go
+ * took while writing.
  *
- * <p>Works around an Iceberg Java bug: https://github.com/apache/iceberg/issues/19236. A row group
- * with a null count but no min/max is ignored when the file's bounds are computed, so readers skip
- * the file for values it holds. Go files hit it because arrow-go leaves out a min/max over 4 KB but
- * still writes the null count. Here such a column gets no bounds; its counts are kept.
+ * <p>The footer has no NaN count and its min/max leave NaN out. Without the counts an engine takes
+ * the bounds as covering every row, and a DELETE drops whole files that still hold NaN rows.
+ * Iceberg's own writer counts NaN the same way, while it writes.
  *
- * <p>TODO: remove this class once we use an Iceberg release with the fix
- * (https://github.com/apache/iceberg/pull/19537).
+ * <p>Also works around an Iceberg Java bug: https://github.com/apache/iceberg/issues/19236. A row
+ * group with a null count but no min/max is ignored when the file's bounds are computed, so readers
+ * skip the file for values it holds. Go files hit it because arrow-go leaves out a min/max over 4 KB
+ * but still writes the null count. Here such a column gets no bounds; its counts are kept.
+ *
+ * <p>TODO: remove the bounds workaround (fieldsMissingMinMax) once we use an Iceberg release with the
+ * fix (https://github.com/apache/iceberg/pull/19537). The NaN counts stay.
  */
 final class DataFileMetrics {
 
   private DataFileMetrics() {
   }
 
-  static Metrics read(InputFile file, MetricsConfig config) throws IOException {
+  /** nanCounts: NaN values per float and double column, by field ID. */
+  static Metrics read(InputFile file, MetricsConfig config, Map<Integer, Long> nanCounts) throws IOException {
     try (ParquetFileReader reader = ParquetFileReader.open(new RowReader.ParquetInput(file),
         ParquetReadOptions.builder().build())) {
-      return fromFooter(reader.getFooter(), config);
+      return fromFooter(reader.getFooter(), config, nanCounts);
     }
   }
 
-  static Metrics fromFooter(ParquetMetadata footer, MetricsConfig config) {
+  static Metrics fromFooter(ParquetMetadata footer, MetricsConfig config, Map<Integer, Long> nanCounts) {
     Metrics metrics = ParquetUtil.footerMetrics(footer, Stream.empty(), config);
+    Map<Integer, Long> nans = new HashMap<>(nanCounts);
+    nans.keySet().retainAll(metrics.valueCounts().keySet()); // only columns the table keeps counts for
     Set<Integer> unbounded = fieldsMissingMinMax(footer);
-    if (unbounded.isEmpty()) {
-      return metrics;
-    }
     return new Metrics(metrics.recordCount(), metrics.columnSizes(), metrics.valueCounts(),
-        metrics.nullValueCounts(), metrics.nanValueCounts(),
+        metrics.nullValueCounts(), nans,
         without(metrics.lowerBounds(), unbounded), without(metrics.upperBounds(), unbounded));
   }
 
