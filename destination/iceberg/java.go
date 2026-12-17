@@ -35,12 +35,12 @@ const (
 	defaultServerPort = 50051
 	// Java class implementing Iceberg's S3FileIOAwsClientFactory
 	olakeS3ClientFactoryClass = "io.olake.iceberg.OlakeS3ClientFactory"
-	// javaMaxRAMPercentage caps the JVM heap. Uploads need little of it: index scans, reading old
-	// rows back and migrating equality deletes can need more.
-	javaMaxRAMPercentage = "75.0"
-	// goMemoryPercent of the container's memory is the Go runtime's soft limit. Go does not know the
-	// container's limit: it lets garbage grow as large as the live data, until the container is killed.
-	goMemoryPercent = 60
+	// Go and Java share the container's memory: 60% for Go, 30% for Java's heap. Java gets what it must
+	// have: it keeps the snapshot list of every open table in memory, and the sync fails when that does
+	// not fit. Go gets the rest, because with less memory it normally only gets slower. 10% stays free
+	// for Java's memory outside its heap, the kernel, and Go going over its soft limit.
+	javaMaxRAMPercentage = "30.0"
+	goMemoryPercent      = 60
 	// closeSessionTimeout is the CLOSE_SESSION limit.
 	closeSessionTimeout = 10 * time.Second
 	// dropSessionID is the thread ID for DROP_TABLE.
@@ -204,8 +204,9 @@ func javaCommand(jarPath string, configJSON []byte) *exec.Cmd {
 // cgroupMemoryFile has the container's memory limit in bytes, or "max" (cgroup v2).
 var cgroupMemoryFile = "/sys/fs/cgroup/memory.max"
 
-// limitGoMemory sets the Go runtime's soft memory limit from the container's, and leaves the rest to
-// the JVM. It does nothing without a container limit, or when the user set GOMEMLIMIT.
+// limitGoMemory sets the Go runtime's soft memory limit to goMemoryPercent of the container's, because
+// Go does not know the container's limit. It does nothing without a container limit, or when the user
+// set GOMEMLIMIT.
 func limitGoMemory() {
 	raw, _ := os.ReadFile(cgroupMemoryFile)
 	limit, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
@@ -280,9 +281,9 @@ func startServer(config *Config) (*serverInstance, error) {
 		return nil, withStartupReport(fmt.Errorf("%w: %w", errJVMStart, err), failureReport)
 	}
 
+	// Without WaitForReady: when Java dies, a call fails at once instead of waiting an hour for it.
 	conn, err := grpc.NewClient(fmt.Sprintf("%s:%s", config.ServerHost, strconv.Itoa(port)),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)))
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		if serverCmd.Process != nil {
 			_ = serverCmd.Process.Kill()

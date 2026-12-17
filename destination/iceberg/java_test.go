@@ -150,7 +150,7 @@ func TestUploadOutputFailures(t *testing.T) {
 func TestJavaCommand(t *testing.T) {
 	t.Setenv("OLAKE_DEBUG_MODE", "")
 	cmd := javaCommand("/x/writer.jar", []byte(`{"port":"50051"}`))
-	assert.Equal(t, []string{"java", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75.0", "-XX:+ExitOnOutOfMemoryError",
+	assert.Equal(t, []string{"java", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=30.0", "-XX:+ExitOnOutOfMemoryError",
 		"-jar", "/x/writer.jar", `{"port":"50051"}`}, cmd.Args)
 }
 
