@@ -1667,8 +1667,8 @@ func ThresholdFilter(ctx context.Context, opts DriverOptions) (string, []any, er
 	// Some driver will avoid returning such rows when <= condition is used.
 	thresholdFilter = fmt.Sprintf("(%s IS NULL OR %s)", QuoteIdentifier(primaryCursor, opts.Driver), thresholdFilter)
 	arguments := []any{argument}
-	if secondaryCursor != "" {
-		secondaryCursorValue := opts.State.GetCursor(opts.Stream.Self(), secondaryCursor)
+	// No saved secondary value: skip it, as BuildIncrementalQuery does, so the backfill and incremental reads match.
+	if secondaryCursorValue := opts.State.GetCursor(opts.Stream.Self(), secondaryCursor); secondaryCursor != "" && secondaryCursorValue != nil {
 		secondaryCondition, argument, err := createThresholdCondition(2, secondaryCursor, secondaryCursorValue)
 		if err != nil {
 			return "", nil, fmt.Errorf("failed to format secondary cursor value: %w", err)
