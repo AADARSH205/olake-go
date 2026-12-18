@@ -212,6 +212,9 @@ func (w *FileWriter) Write(ctx context.Context, p Partition, rec arrow.RecordBat
 }
 
 // keepUnderCap flushes the largest buffered row groups until this Writer is back under its cap.
+// TODO: also bound the open files. An open file keeps its column writers after a flush, and the cap
+// counts none of that memory, so many partitions times many columns can run out of memory. Close
+// the least recently written files when open files × columns pass a limit.
 func (w *FileWriter) keepUnderCap() error {
 	limit := bufferRowGroups * w.spec.Props.RowGroupBytes
 	for w.buffered > limit {
