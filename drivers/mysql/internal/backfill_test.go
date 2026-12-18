@@ -295,10 +295,18 @@ func TestMySQLGetOrSplitChunks(t *testing.T) {
 	// the boundaries and the chunk size are computed inside, so those queries match by their heads
 	alignQuery := regexp.QuoteMeta("SELECT DISTINCT actual_pk COLLATE utf8mb4_bin AS val")
 	chunkEndQuery := regexp.QuoteMeta("SELECT CONCAT_WS(',', `code`) AS key_str")
+	// expectPlan answers the EXPLAIN of the first boundary with a range read on the primary key
+	expectPlan := func(mock sqlmock.Sqlmock) {
+		mock.ExpectQuery(regexp.QuoteMeta("EXPLAIN SELECT CONCAT_WS(',', `code`) AS key_str")).WithArgs("aa").
+			WillReturnRows(sqlmock.NewRows([]string{"id", "table", "type", "Extra"}).
+				AddRow("1", "<derived2>", "system", "").AddRow("2", "orders", "range", "Using where; Using index"))
+	}
 	expectKey := func(mock sqlmock.Sqlmock) *sqlmock.ExpectedQuery {
 		mock.ExpectQuery(regexp.QuoteMeta(jdbc.MySQLTableStatsQuery())).WithArgs("orders").
 			WillReturnRows(sqlmock.NewRows([]string{"TABLE_ROWS", "avg_row_bytes", "DATA_LENGTH"}).AddRow(1000, []byte("100"), 3*constants.EffectiveParquetSize))
-		mock.ExpectQuery(regexp.QuoteMeta(jdbc.MinMaxQueryMySQL(codes, []string{"code"}))).
+		mock.ExpectQuery(regexp.QuoteMeta(jdbc.MySQLPrimaryKeyOrderQuery())).WithArgs("shop", "orders").
+			WillReturnRows(sqlmock.NewRows([]string{"COLUMN_NAME"}).AddRow("code"))
+		mock.ExpectQuery(regexp.QuoteMeta(jdbc.MinMaxQueryMySQL(codes, []string{"code"}, true))).
 			WillReturnRows(sqlmock.NewRows([]string{"min_value", "max_value"}).AddRow("aa", "az"))
 		return mock.ExpectQuery(regexp.QuoteMeta(jdbc.MySQLColumnStatsQuery())).WithArgs("orders", "code")
 	}
@@ -309,6 +317,7 @@ func TestMySQLGetOrSplitChunks(t *testing.T) {
 	}
 	expectKeyWalk := func(mock sqlmock.Sqlmock) {
 		mock.ExpectBegin()
+		expectPlan(mock)
 		mock.ExpectQuery(chunkEndQuery).WithArgs("aa").WillReturnRows(sqlmock.NewRows([]string{"key_str"}).AddRow("am"))
 		mock.ExpectQuery(chunkEndQuery).WithArgs("am").WillReturnRows(sqlmock.NewRows([]string{"key_str"}))
 		mock.ExpectCommit()
@@ -369,10 +378,17 @@ func TestMySQLGetOrSplitChunks(t *testing.T) {
 			wantToSync: 60,
 		},
 		{
-			// key columns order by name, so (order_id, line) walks as (line, order_id)
+			// key columns keep the PRIMARY index order, so (order_id, line) walks as it is stored, with no sort
 			name:       "a composite primary key walks its key tuples column by column",
 			statements: orders("order_id int, line int, PRIMARY KEY (order_id, line)", "n, n % 2"),
-			want:       splitAt("0,2", "0,44", "1,25"),
+			want:       splitAt("1,1", "22,0", "43,1"),
+			wantToSync: 60,
+		},
+		{
+			// before the fix the columns sorted by name, (line, order_id), and every boundary sorted the table
+			name:       "a composite primary key out of name order walks in index order",
+			statements: orders("zone int, area int, PRIMARY KEY (zone, area)", "n, 61 - n"),
+			want:       splitAt("1,60", "22,39", "43,18"),
 			wantToSync: 60,
 		},
 		{
@@ -501,6 +517,7 @@ func TestMySQLGetOrSplitChunks(t *testing.T) {
 			expect: func(mock sqlmock.Sqlmock) {
 				expectKey(mock).WillReturnRows(sqlmock.NewRows([]string{"DATA_TYPE", "CHARACTER_MAXIMUM_LENGTH", "COLLATION_NAME"}).AddRow("text", 65535, "utf8mb4_bin"))
 				mock.ExpectBegin()
+				expectPlan(mock)
 				mock.ExpectQuery(chunkEndQuery).WithArgs("aa").WillReturnError(connectionLost)
 				mock.ExpectCommit().WillReturnError(connectionLost)
 			},
