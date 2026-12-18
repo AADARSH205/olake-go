@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 
 	"github.com/datazip-inc/olake/constants"
@@ -367,6 +368,51 @@ func TestDataTypeConverter(t *testing.T) {
 			stateVersion: new(8),
 			expected:     float64(123.45),
 		},
+		// ===== date and time: DATE and DATETIME keep their wall clock, TIMESTAMP arrives in UTC =====
+		{
+			name:       "date keeps its day",
+			columnType: "date",
+			value:      []uint8("2024-03-10"),
+			expected:   typeutils.Date{Time: time.Date(2024, 3, 10, 0, 0, 0, 0, time.UTC)},
+		},
+		{
+			name:       "datetime keeps its wall clock",
+			columnType: "datetime(6)",
+			value:      []uint8("2024-03-10 02:30:00.123456"),
+			expected:   typeutils.DateTime{Time: time.Date(2024, 3, 10, 2, 30, 0, 123456000, time.UTC)},
+		},
+		{
+			name:       "timestamp text from the UTC session parses as UTC",
+			columnType: "timestamp(6)",
+			value:      []uint8("2024-03-10 02:30:00.123456"),
+			expected:   time.Date(2024, 3, 10, 2, 30, 0, 123456000, time.UTC),
+		},
+		{
+			name:       "datetime with five fraction digits keeps them",
+			columnType: "datetime(5)",
+			value:      []uint8("2024-03-10 02:30:00.12345"),
+			expected:   typeutils.DateTime{Time: time.Date(2024, 3, 10, 2, 30, 0, 123450000, time.UTC)},
+		},
+		{
+			name:       "timestamp with two fraction digits keeps them",
+			columnType: "timestamp(2)",
+			value:      []uint8("2024-03-10 02:30:00.12"),
+			expected:   time.Date(2024, 3, 10, 2, 30, 0, 120000000, time.UTC),
+		},
+		{
+			name:         "date at version 9 is a timestamp",
+			columnType:   "date",
+			value:        []uint8("2024-03-10"),
+			stateVersion: new(9),
+			expected:     time.Date(2024, 3, 10, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:         "datetime at version 9 is a timestamp",
+			columnType:   "datetime",
+			value:        []uint8("2024-03-10 02:30:00"),
+			stateVersion: new(9),
+			expected:     time.Date(2024, 3, 10, 2, 30, 0, 0, time.UTC),
+		},
 		// unmapped types fall through unchanged
 		{
 			name:       "unknown column type",
@@ -491,6 +537,41 @@ func TestMySQLGetStreamNames(t *testing.T) {
 	}
 }
 
+// TestBinlogTimeZone pins the zone binlog TIMESTAMP values are formatted in: UTC from state version 10
+// whatever the session asks for, the configured or server zone below it.
+func TestBinlogTimeZone(t *testing.T) {
+	t.Cleanup(func() { constants.LoadedStateVersion = constants.LatestStateVersion })
+	testCases := []struct {
+		name         string
+		stateVersion int
+		timeZone     string
+		serverZone   string // set when the server is asked for its zone
+		want         string
+	}{
+		{name: "version 10 is UTC without asking the server", stateVersion: 10, timeZone: "'+05:30'", want: "UTC"},
+		{name: "version 9 keeps the configured zone", stateVersion: 9, timeZone: "'+05:30'", want: "+05:30"},
+		{name: "version 9 asks the server", stateVersion: 9, serverZone: "+09:00", want: "+09:00"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			constants.LoadedStateVersion = tc.stateVersion
+			m, mock := newMockMySQL(t)
+			m.config = &Config{JDBCURLParams: map[string]string{}}
+			if tc.timeZone != "" {
+				m.config.JDBCURLParams["time_zone"] = tc.timeZone
+			}
+			// no client unless the case expects a query, so an unexpected one panics
+			var client *sqlx.DB
+			if tc.serverZone != "" {
+				client = m.client
+				mock.ExpectQuery(jdbc.MySQLTimeZoneQuery()).WillReturnRows(
+					sqlmock.NewRows([]string{"session", "global", "system"}).AddRow(tc.serverZone, "SYSTEM", "UTC"))
+			}
+			require.Equal(t, tc.want, m.binlogTimeZone(t.Context(), client).String())
+		})
+	}
+}
+
 func TestMySQLProduceSchema(t *testing.T) {
 	testCases := []struct {
 		name       string
@@ -541,9 +622,9 @@ func TestMySQLProduceSchema(t *testing.T) {
 				"balance":   {types.Decimal.Of(10, 2), types.Null},
 				"token":     {types.FixedBinaryOf(16), types.Null},
 				"blob_data": {types.Binary, types.Null},
-				"created":   {types.Timestamp, types.Null},
+				"created":   {types.DateTime, types.Null},
 				"updated":   {types.Timestamp, types.Null},
-				"born":      {types.Timestamp, types.Null},
+				"born":      {types.Date, types.Null},
 				"made":      {types.Int64, types.Null},
 				"alarm":     {types.String, types.Null},
 				"payload":   {types.String, types.Null},
@@ -683,11 +764,11 @@ func TestMySQLSetup(t *testing.T) {
 			wantWaitTime: minCDCInitialWaitTime,
 		},
 		{
-			name: "a quoted time_zone parameter sets the zone TIMESTAMP values are read in",
+			// from state version 10 TIMESTAMP values are read in UTC; TestBinlogTimeZone covers older state
+			name: "a time_zone parameter leaves TIMESTAMP values read in UTC",
 			configure: func(config *Config) {
 				config.JDBCURLParams = map[string]string{"time_zone": "'+05:30'"}
 			},
-			wantZoneOffset: 5*3600 + 30*60,
 		},
 		{
 			name: "an ssh bastion tunnels the connection",

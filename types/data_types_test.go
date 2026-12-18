@@ -27,6 +27,8 @@ func TestToIceberg(t *testing.T) {
 		{TimestampMilli, "timestamptz"},
 		{TimestampMicro, "timestamptz"},
 		{TimestampNano, "timestamptz"},
+		{Date, "date"},
+		{DateTime, "timestamp"},
 		{Object, "string"},
 		{Array, "string"},
 		{Null, "string"},

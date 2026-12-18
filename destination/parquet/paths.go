@@ -272,6 +272,8 @@ func valueAt(arr arrow.Array, i int) any {
 		return a.Value(i)
 	case *array.Timestamp:
 		return a.Value(i).ToTime(a.DataType().(*arrow.TimestampType).Unit)
+	case *array.Date32:
+		return a.Value(i).ToTime() // midnight UTC, printed as earlier versions printed a date
 	case *array.Decimal128:
 		return typeutils.DecimalText(a.Value(i), a.DataType().(*arrow.Decimal128Type).Scale)
 	}

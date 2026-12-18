@@ -199,7 +199,7 @@ func (t *Thread) buildChunk(S *arrow.Schema, cols *columns, rows []types.RawReco
 			}
 			set[i] = true
 		}
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil is "the whole row fits", not a missing value
 	}
 	for r := range rows {
 		if stop.Load() {
@@ -354,6 +354,12 @@ func appendValueToBuilder(builder array.Builder, val any) error {
 			return err
 		}
 		builder.Append(timestampIn(builder.Type().(*arrow.TimestampType).Unit, timeVal))
+	case *array.Date32Builder:
+		timeVal, err := typeutils.ReformatDate(val, true)
+		if err != nil {
+			return err
+		}
+		builder.Append(arrow.Date32(typeutils.NewDate(timeVal).EpochDays()))
 	case *array.BinaryBuilder:
 		b, err := typeutils.ReformatBytes(val)
 		if err != nil {

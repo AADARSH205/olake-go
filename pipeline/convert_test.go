@@ -41,6 +41,10 @@ func todayArrowType(icebergType string) arrow.DataType {
 		return arrow.PrimitiveTypes.Float64
 	case "timestamptz":
 		return arrow.FixedWidthTypes.Timestamp_us
+	case "timestamp":
+		return &arrow.TimestampType{Unit: arrow.Microsecond}
+	case "date":
+		return arrow.FixedWidthTypes.Date32
 	case "binary":
 		return arrow.BinaryTypes.Binary
 	default:
@@ -632,6 +636,32 @@ func TestConvertTimestampUnits(t *testing.T) {
 		arrow.Microsecond: when.UnixMicro(), arrow.Nanosecond: when.UnixNano(),
 	} {
 		assert.Equal(t, arrow.Timestamp(want), timestampIn(unit, when), unit.String())
+	}
+}
+
+func TestConvertDateAndDateTime(t *testing.T) {
+	day := time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+	wall := time.Date(2024, 3, 10, 10, 0, 0, 123456000, time.UTC)
+
+	dates := array.NewDate32Builder(memory.DefaultAllocator)
+	defer dates.Release()
+	require.NoError(t, appendValueToBuilder(dates, typeutils.NewDate(day)))
+	require.NoError(t, appendValueToBuilder(dates, "2024-03-10"))
+	arr := dates.NewDate32Array()
+	defer arr.Release()
+	assert.Equal(t, []arrow.Date32{-1, arrow.Date32FromTime(wall)}, arr.Date32Values())
+
+	// a date-time without zone stores its wall clock read as UTC; a date in a timestamptz column
+	// (a table of an older sync) is midnight UTC
+	for _, typ := range []arrow.DataType{destination.ArrowType(types.DateTime), destination.ArrowType(types.TimestampMicro)} {
+		b := array.NewTimestampBuilder(memory.DefaultAllocator, typ.(*arrow.TimestampType))
+		require.NoError(t, appendValueToBuilder(b, typeutils.NewDateTime(wall)))
+		require.NoError(t, appendValueToBuilder(b, typeutils.NewDate(day)))
+		ts := b.NewTimestampArray()
+		assert.Equal(t, []arrow.Timestamp{arrow.Timestamp(wall.UnixMicro()), arrow.Timestamp(day.UnixMicro())},
+			ts.TimestampValues(), "%s", typ)
+		ts.Release()
+		b.Release()
 	}
 }
 

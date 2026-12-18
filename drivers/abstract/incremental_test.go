@@ -46,6 +46,21 @@ func TestAbstractDriverFormatCursorValue(t *testing.T) {
 			want:   "123.4500",
 		},
 		{
+			name:   "a date cursor is its day",
+			cursor: typeutils.NewDate(time.Date(2024, 3, 10, 0, 0, 0, 0, time.UTC)),
+			want:   "2024-03-10",
+		},
+		{
+			name:   "a wall-clock cursor keeps its micros and no zone",
+			cursor: typeutils.NewDateTime(time.Date(2024, 3, 10, 2, 30, 0, 123456000, time.UTC)),
+			want:   "2024-03-10T02:30:00.123456",
+		},
+		{
+			name:   "a wall-clock cursor drops trailing zeros of its fraction",
+			cursor: typeutils.NewDateTime(time.Date(2024, 3, 10, 2, 30, 0, 500000000, time.UTC)),
+			want:   "2024-03-10T02:30:00.5",
+		},
+		{
 			name:   "a float cursor stays a number",
 			cursor: float64(123.45),
 			want:   float64(123.45),
@@ -92,6 +107,69 @@ func TestAbstractDriverFormatCursorValue(t *testing.T) {
 
 			driver := NewAbstractDriver(context.Background(), stubDriver{typ: tc.driverType})
 			require.Equal(t, tc.want, driver.FormatCursorValue(tc.cursor))
+		})
+	}
+}
+
+// TestDateCursorRoundTrip checks a date, wall-clock or timestamp cursor written to state reads back through
+// ReformatCursorValue as the same value.
+func TestDateCursorRoundTrip(t *testing.T) {
+	driver := NewAbstractDriver(context.Background(), stubDriver{typ: "mysql"})
+	testCases := []struct {
+		name     string
+		dataType types.DataType
+		value    any
+	}{
+		{
+			name:     "the first date mysql holds",
+			dataType: types.Date,
+			value:    typeutils.NewDate(time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC)),
+		},
+		{
+			name:     "the last date mysql holds",
+			dataType: types.Date,
+			value:    typeutils.NewDate(time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)),
+		},
+		{
+			name:     "a wall clock before 1970 keeps its micros",
+			dataType: types.DateTime,
+			value:    typeutils.NewDateTime(time.Date(1969, 12, 31, 23, 59, 59, 999999000, time.UTC)),
+		},
+		{
+			name:     "a wall clock in New York's spring-forward gap is kept",
+			dataType: types.DateTime,
+			value:    typeutils.NewDateTime(time.Date(2024, 3, 10, 2, 30, 0, 0, time.UTC)),
+		},
+		{
+			// state drops trailing zeros: these write .123, .5 and .12345, fewer digits than six
+			name:     "a wall clock with millis, as DATETIME(3) holds",
+			dataType: types.DateTime,
+			value:    typeutils.NewDateTime(time.Date(2024, 3, 10, 2, 30, 0, 123000000, time.UTC)),
+		},
+		{
+			name:     "a wall clock with half a second",
+			dataType: types.DateTime,
+			value:    typeutils.NewDateTime(time.Date(2024, 3, 10, 2, 30, 0, 500000000, time.UTC)),
+		},
+		{
+			name:     "a wall clock with five fraction digits, as DATETIME(5) holds",
+			dataType: types.DateTime,
+			value:    typeutils.NewDateTime(time.Date(2024, 3, 10, 2, 30, 0, 123450000, time.UTC)),
+		},
+		{
+			name:     "a timestamp is its UTC instant",
+			dataType: types.Timestamp,
+			value:    time.Date(2024, 3, 10, 2, 30, 0, 0, time.UTC),
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := types.NewStream("t", "db", nil)
+			stream.UpsertField("c", tc.dataType, true, false)
+			stored := driver.FormatCursorValue(tc.value)
+			got, err := ReformatCursorValue("c", stored, stream.Wrap(0))
+			require.NoError(t, err)
+			require.Equal(t, tc.value, got, "stored as %v", stored)
 		})
 	}
 }

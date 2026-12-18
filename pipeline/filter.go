@@ -318,6 +318,14 @@ func filterScalar(t arrow.DataType, v any) (scalar.Scalar, error) {
 		if ts, ok := t.(*arrow.TimestampType); ok {
 			return scalar.NewTimestampScalar(timestampIn(ts.Unit, p), t), nil
 		}
+	case typeutils.Date:
+		if t.ID() == arrow.DATE32 {
+			return scalar.NewDate32Scalar(arrow.Date32(p.EpochDays())), nil
+		}
+	case typeutils.DateTime:
+		if ts, ok := t.(*arrow.TimestampType); ok {
+			return scalar.NewTimestampScalar(timestampIn(ts.Unit, p.Time), t), nil
+		}
 	case typeutils.Decimal:
 		return decimalScalar(t, p)
 	case []byte:
