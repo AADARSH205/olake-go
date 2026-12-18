@@ -238,6 +238,24 @@ func TestMongoThresholdFilter(t *testing.T) {
 			wantIDs: []int32{1, 4},
 		},
 		{
+			name:        "a full refresh stream with only the secondary cursor saved filters nothing",
+			syncMode:    types.FULLREFRESH,
+			cursorField: "updated_at:seq",
+			state: map[string]any{
+				"seq": int64(1),
+			},
+			wantIDs: []int32{1, 2, 3, 4},
+		},
+		{
+			name:        "a cdc stream with a saved cursor filters nothing",
+			syncMode:    types.CDC,
+			cursorField: "seq",
+			state: map[string]any{
+				"seq": int64(1),
+			},
+			wantIDs: []int32{1, 2, 3, 4},
+		},
+		{
 			name:        "an incremental stream without a saved cursor filters nothing",
 			syncMode:    types.INCREMENTAL,
 			cursorField: "seq",

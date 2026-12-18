@@ -147,6 +147,10 @@ func (m *Mongo) ThresholdFilter(stream types.StreamInterface) (bson.A, error) {
 	primaryCursor, secondaryCursor := stream.Cursor()
 	maxPrimaryCursorValue := m.state.GetCursor(stream.Self(), primaryCursor)
 	maxSecondaryCursorValue := m.state.GetCursor(stream.Self(), secondaryCursor)
+	// a full refresh with no saved primary cursor reads everything.
+	if stream.GetSyncMode() == types.FULLREFRESH && maxPrimaryCursorValue == nil {
+		return bson.A{}, nil
+	}
 
 	var conditions bson.A
 
