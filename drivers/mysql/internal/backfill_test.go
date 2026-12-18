@@ -3,13 +3,17 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
 	"regexp"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/datazip-inc/olake/constants"
@@ -17,6 +21,7 @@ import (
 	"github.com/datazip-inc/olake/pkg/jdbc"
 	"github.com/datazip-inc/olake/types"
 	"github.com/datazip-inc/olake/utils/testutils"
+	"github.com/datazip-inc/olake/utils/typeutils"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -253,7 +258,7 @@ func TestCondenseStrings(t *testing.T) {
 	}
 }
 
-// chunkTestDestination is registered only by TestMySQLGetOrSplitChunks, for a pool to count rows on.
+// chunkTestDestination is registered by TestMySQLGetOrSplitChunks and TestMySQLBackfillMatchesSource, for a pool to count rows on.
 const chunkTestDestination types.DestinationType = "mysql-chunk-test"
 
 // checkOnlyWriter passes the pool's destination check; chunking never writes.
@@ -590,6 +595,135 @@ func TestMySQLGetOrSplitChunks(t *testing.T) {
 			assert.EqualValues(t, tc.wantToSync, len(reads), "distinct rows read")
 		})
 	}
+}
+
+// TestMySQLBackfillMatchesSource splits a table whose composite primary key is not in name order, reads every
+// chunk, and compares each row it read, column by column, with the rows the source returns for a plain SELECT.
+// It checks the plan on the way: the key in PRIMARY index order with FORCE INDEX, saved in the state for a resume.
+func TestMySQLBackfillMatchesSource(t *testing.T) {
+	testutils.UseStateFile(t)
+	destination.RegisteredWriters[chunkTestDestination] = func(any) (destination.Writer, func(context.Context), error) {
+		return checkOnlyWriter{}, nil, nil
+	}
+	t.Cleanup(func() { delete(destination.RegisteredWriters, chunkTestDestination) })
+	// small chunks, so the 300 rows split into several
+	defaultBytes := constants.EffectiveParquetSize
+	constants.EffectiveParquetSize = 4096
+	t.Cleanup(func() { constants.EffectiveParquetSize = defaultBytes })
+
+	// the customer's layout in small: the key starts with `month`, but `date` sorts first by name
+	statements := []string{
+		"CREATE TABLE points (`month` date NOT NULL, `date` date NOT NULL, store_code varchar(20) NOT NULL, " +
+			"`role` varchar(10) NOT NULL, points decimal(10,2) NOT NULL, note varchar(10) NULL, " +
+			"PRIMARY KEY (`month`, `date`, store_code, `role`), KEY `date` (`date`))",
+		"INSERT INTO points WITH RECURSIVE seq (n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 299) " +
+			"SELECT DATE_FORMAT('2024-01-01' + INTERVAL (n % 90) DAY, '%Y-%m-01'), '2024-01-01' + INTERVAL (n % 90) DAY, " +
+			"CONCAT('ST', LPAD(n % 7, 2, '0')), ELT(1 + n % 4, 'biller', 'manager', 'optom', 'staff'), (n % 100) * 1.25, " +
+			"IF(n % 5 = 0, NULL, CONCAT('n', n)) FROM seq",
+		"ANALYZE TABLE points",
+	}
+	// sourceRows reads the table with SQL: one line per row, columns in name order, as formatRecord prints them
+	sourceRows := func(t *testing.T, m *MySQL) []string {
+		rows, err := m.client.QueryContext(t.Context(), "SELECT DATE_FORMAT(`date`, '%Y-%m-%d'), DATE_FORMAT(`month`, '%Y-%m-%d'), "+
+			"IFNULL(note, 'NULL'), CAST(points AS CHAR), `role`, store_code FROM points")
+		require.NoError(t, err)
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			values := make([]string, 6)
+			pointers := make([]any, len(values))
+			for i := range values {
+				pointers[i] = &values[i]
+			}
+			require.NoError(t, rows.Scan(pointers...))
+			lines = append(lines, strings.Join(values, "|"))
+		}
+		require.NoError(t, rows.Err())
+		sort.Strings(lines)
+		return lines
+	}
+	// readAll reads every chunk and returns the rows, formatted like sourceRows
+	readAll := func(t *testing.T, m *MySQL, stream types.StreamInterface, chunks []types.Chunk) []string {
+		var lines []string
+		for _, chunk := range chunks {
+			err := m.ChunkIterator(t.Context(), stream, chunk, func(_ context.Context, record map[string]any, _ int64) error {
+				lines = append(lines, formatRecord(record, "date", "month", "note", "points", "role", "store_code"))
+				return nil
+			})
+			require.NoError(t, err, "chunk %v", chunk)
+		}
+		sort.Strings(lines)
+		return lines
+	}
+
+	testCases := []struct {
+		name string
+		// resumed reads the chunks from a new source that knows only the state the split saved
+		resumed bool
+	}{
+		{name: "the rows read in the sync that split the table match the source"},
+		{name: "the rows read after a restart, from the plan saved in the state, match the source", resumed: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := standardSource(t, statements...)
+			discovered, err := m.ProduceSchema(t.Context(), types.StreamID{Namespace: m.config.Database, Name: "points"})
+			require.NoError(t, err)
+			stream := discovered.Wrap(0)
+			// a mode that saves its chunks, and so its plan, in the state
+			stream.StreamMetadata.SyncMode = types.CDC
+			state := &types.State{RWMutex: &sync.RWMutex{}, Type: types.StreamType}
+			m.SetupState(state)
+			pool, err := destination.NewWriterPool(t.Context(), &types.WriterConfig{Type: chunkTestDestination}, nil, 1)
+			require.NoError(t, err)
+
+			chunks, err := m.GetOrSplitChunks(t.Context(), pool, stream)
+			require.NoError(t, err)
+			require.Greater(t, chunks.Len(), 2, "the table splits into several chunks")
+			wantColumns := []string{"month", "date", "store_code", "role"}
+			assert.Equal(t, wantColumns, m.state.GetCursor(stream.Self(), chunkColumnsKey), "the plan is the PRIMARY index order")
+			assert.Equal(t, true, m.state.GetCursor(stream.Self(), chunkForcePrimaryKey))
+
+			reader := m
+			if tc.resumed {
+				// what a restart keeps: the state file, reloaded from JSON, and no plan in memory
+				data, err := json.Marshal(state)
+				require.NoError(t, err)
+				reloaded := &types.State{RWMutex: &sync.RWMutex{}}
+				require.NoError(t, json.Unmarshal(data, reloaded))
+				reader = &MySQL{client: m.client, config: m.config, typeMapping: m.typeMapping, chunkPlans: &sync.Map{}}
+				reader.SetupState(reloaded)
+				assert.Equal(t, chunkPlan{Columns: wantColumns, ForcePrimary: true}, reader.chunkPlanForRead(stream))
+			}
+
+			want := sourceRows(t, m)
+			require.Len(t, want, 300)
+			assert.Equal(t, want, readAll(t, reader, stream, chunks.Array()), "every source row read once, with the same values")
+		})
+	}
+}
+
+// formatRecord prints the columns of a record like the SQL in TestMySQLBackfillMatchesSource: dates as
+// YYYY-MM-DD, decimals as their exact text (typeutils.Decimal), floats with 2 decimals, a missing value as NULL.
+func formatRecord(record map[string]any, columns ...string) string {
+	values := make([]string, len(columns))
+	for i, column := range columns {
+		switch value := record[column].(type) {
+		case nil:
+			values[i] = "NULL"
+		case typeutils.Date:
+			values[i] = value.Format("2006-01-02")
+		case time.Time:
+			values[i] = value.UTC().Format("2006-01-02")
+		case float64:
+			values[i] = fmt.Sprintf("%.2f", value)
+		case float32:
+			values[i] = fmt.Sprintf("%.2f", value)
+		default:
+			values[i] = fmt.Sprint(value)
+		}
+	}
+	return strings.Join(values, "|")
 }
 
 func assertChunksEqual(t *testing.T, chunks *types.Set[types.Chunk], expected []types.Chunk) {

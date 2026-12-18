@@ -50,6 +50,8 @@ func (m *MySQL) newChunkPlan(ctx context.Context, stream types.StreamInterface) 
 	}
 	// The discovered key is not the PRIMARY index (e.g. MySQL marks a unique NOT NULL index PRI when a
 	// table has no primary key), so keep the old name order and no index hint.
+	// TODO: when the table has no PRIMARY KEY, InnoDB clusters on the first UNIQUE NOT NULL index: read that
+	// index's column order and FORCE INDEX it, so these tables do not filesort either.
 	sort.Strings(pkColumns)
 	logger.Warnf("stream %s: key columns %v are not the PRIMARY index %v, chunking on them in name order", stream.ID(), pkColumns, ordered)
 	return chunkPlan{Columns: pkColumns}, nil
