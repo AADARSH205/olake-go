@@ -141,7 +141,7 @@ func TestTableSettingsRaw(t *testing.T) {
 		"day":     types.TimestampMilli,
 		"payload": types.Object,
 		"data":    types.String, // a source column named data: the raw layout's data is the row
-	}, withRaw(), withPartition("/{Region, identity}/{day, day}/{missing, identity}"))
+	}, withRaw(), withPartition("/{Region, identity}/{day, day}/{now(), day}"))
 	got, err := tableSettings(s)
 	require.NoError(t, err)
 	assert.True(t, got.Raw)
@@ -153,12 +153,36 @@ func TestTableSettingsRaw(t *testing.T) {
 		{"day", "timestamp[us, tz=UTC]", true},
 		{"region", "utf8", true},
 		{constants.StringifiedData, "utf8", true},
-	}, fieldList(got.Schema), "a partition column the schema lacks is left out, as today")
+	}, fieldList(got.Schema))
 	assert.Equal(t, []destination.PartitionField{
 		{Column: "region", Source: "Region", Args: []string{"identity"}},
 		{Column: "day", Source: "day", Args: []string{"day"}},
-		{Column: "missing", Source: "missing", Args: []string{"identity"}},
+		{Column: constants.OlakeTimestamp, Source: constants.OlakeTimestamp, Args: []string{"day"}},
 	}, got.Partition)
+}
+
+// With normalization off, a partition on data or on a column the catalog lacks is refused before
+// anything is written: the layout is fixed from the catalog, so the value exists only inside data.
+func TestTableSettingsRawPartitionChecks(t *testing.T) {
+	columns := map[string]types.DataType{"Region": types.String, "data": types.String}
+	for _, tc := range []struct{ regex, err string }{
+		{"/{Status,null_Status,}", `partition column "Status" is not in the catalog`},
+		{"/{Region, identity}/{missing, identity}", `partition column "missing" is not in the catalog`},
+		{"/{data, identity}", `partition column "data" is the data column`},
+		{"/{Data,,}", `partition column "Data" is the data column`},
+	} {
+		_, err := tableSettings(testStream("rawcheck", columns, withRaw(), withPartition(tc.regex)))
+		require.ErrorIs(t, err, constants.ErrNonRetryable, tc.regex)
+		assert.ErrorContains(t, err, tc.err, tc.regex)
+	}
+
+	unselected := testStream("rawcheck", columns, withRaw(), withPartition("/{Region, identity}"))
+	unselected.StreamMetadata.SelectedColumns = &types.SelectedColumns{Columns: []string{"data"}}
+	_, err := tableSettings(unselected)
+	require.NoError(t, err, "a catalog column the user didn't select passes, as today")
+
+	_, err = tableSettings(testStream("normalized", columns, withPartition("/{Status,null_Status,}")))
+	require.NoError(t, err, "normalization on: a new column is added when it arrives")
 }
 
 func TestPartitionFields(t *testing.T) {

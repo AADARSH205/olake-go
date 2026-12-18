@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -33,6 +34,9 @@ func tableSettings(s types.StreamInterface) (destination.TableSettings, error) {
 		Partition:               fields,
 	}
 	if settings.Raw {
+		if err := checkRawPartition(s, fields); err != nil {
+			return destination.TableSettings{}, err
+		}
 		settings.Schema = rawSchema(s, fields)
 	} else {
 		settings.Schema = arrowSchema(s.Schema(), s.ResolveColumnName, s.IsSelectedColumn())
@@ -113,8 +117,7 @@ func arrowSchema(schema *types.TypeSchema, resolve func(string) string,
 
 // rawSchema is the fixed layout of a table with normalization off: the OLake columns, the
 // partition source columns (discovered type, destination name) and data (string). A partition
-// column the user didn't select, or that the schema lacks, is left out. Built once; it never
-// evolves.
+// column the user didn't select is left out. Built once; it never evolves.
 func rawSchema(s types.StreamInterface, fields []destination.PartitionField) *arrow.Schema {
 	sources := make(map[string]bool, len(fields))
 	for _, f := range fields {
@@ -132,6 +135,30 @@ func rawSchema(s types.StreamInterface, fields []destination.PartitionField) *ar
 	}
 	out = append(out, arrow.Field{Name: constants.StringifiedData, Type: arrow.BinaryTypes.String, Nullable: true})
 	return arrow.NewSchema(out, nil)
+}
+
+// checkRawPartition refuses a table with normalization off that is partitioned on data or on a
+// column the catalog lacks. Its layout is fixed from the catalog, so such a value exists only
+// inside data and no partition can read it. The user fixes it once; a retry can't.
+func checkRawPartition(s types.StreamInterface, fields []destination.PartitionField) error {
+	known := map[string]bool{constants.OlakeID: true, constants.OlakeTimestamp: true,
+		constants.OpType: true, constants.CdcTimestamp: true}
+	for _, c := range discoveredColumns(s.Schema(), s.ResolveColumnName) {
+		known[c.name] = true
+	}
+	for _, f := range fields {
+		switch {
+		case f.Column == constants.StringifiedData:
+			return fmt.Errorf("%w: stream %s: partition column %q is the data column, which holds the whole row "+
+				"with normalization off; partition on another column or turn on normalization",
+				constants.ErrNonRetryable, s.ID(), f.Source)
+		case f.Column != "" && !known[f.Column]:
+			return fmt.Errorf("%w: stream %s: partition column %q is not in the catalog, and with normalization off "+
+				"its value exists only inside data; re-run discover, partition on a discovered column or turn on "+
+				"normalization", constants.ErrNonRetryable, s.ID(), f.Source)
+		}
+	}
+	return nil
 }
 
 // partitionFields splits the regex into its {...} blocks without knowing the engine's grammar.
