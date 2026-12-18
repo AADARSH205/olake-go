@@ -67,9 +67,8 @@ func TestTableSettingsNormalized(t *testing.T) {
 	for _, f := range got.Schema.Fields() {
 		assert.False(t, f.HasMetadata(), "no field IDs before the engine opens the table")
 	}
-	assert.Equal(t, "Created At", got.SourceNames["created_at"])
-	assert.Equal(t, "Name", got.SourceNames["name"])
-	assert.Equal(t, constants.OlakeID, got.SourceNames[constants.OlakeID])
+	assert.Equal(t, "created_at", got.ResolveColumn("Created At"))
+	assert.Equal(t, constants.OlakeID, got.ResolveColumn(constants.OlakeID))
 }
 
 func TestTableSettingsUpsertAndDefaults(t *testing.T) {
@@ -92,7 +91,19 @@ func TestTableSettingsSourceColumnNames(t *testing.T) {
 	got, err := tableSettings(s)
 	require.NoError(t, err)
 	assert.Len(t, got.Schema.FieldIndices("Mixed Case"), 1)
-	assert.Equal(t, "Mixed Case", got.SourceNames["Mixed Case"])
+	assert.Equal(t, "Mixed Case", got.ResolveColumn("Mixed Case"))
+}
+
+// A column the source adds after discover follows the stream's setting, also when no discovered
+// column shows which one it is: id and val are named the same either way.
+func TestTableSettingsResolvesColumnAddedAfterDiscover(t *testing.T) {
+	for keepSourceNames, want := range map[bool]string{true: "NewCol", false: "newcol"} {
+		s := testStream("added", map[string]types.DataType{"id": types.Int64, "val": types.String})
+		s.StreamMetadata.UseSourceColumnNames = keepSourceNames
+		got, err := tableSettings(s)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.ResolveColumn("NewCol"), "use_source_column_names=%t", keepSourceNames)
+	}
 }
 
 func TestTableSettingsSelectedColumns(t *testing.T) {
@@ -204,7 +215,7 @@ func TestArrowTypeMatchesToday(t *testing.T) {
 	all := []types.DataType{
 		types.Null, types.Int32, types.Int64, types.Float32, types.Float64, types.String, types.Bool,
 		types.Object, types.Array, types.Unknown, types.Timestamp, types.TimestampMilli,
-		types.TimestampMicro, types.TimestampNano, types.Binary,
+		types.TimestampMicro, types.TimestampNano, types.Date, types.DateTime, types.Binary,
 		types.DecimalOf(10, 2), types.DecimalOf(38, 9), types.DecimalOf(1, 0), types.FixedBinaryOf(16), types.FixedBinaryOf(1),
 	}
 	for _, typ := range all {
@@ -218,7 +229,7 @@ func TestArrowTypeMatchesToday(t *testing.T) {
 func TestOlakeTypeRoundTrip(t *testing.T) {
 	for _, typ := range []types.DataType{
 		types.Bool, types.Int32, types.Int64, types.Float32, types.Float64, types.String, types.Binary,
-		types.TimestampMicro, types.DecimalOf(10, 2), types.FixedBinaryOf(16),
+		types.TimestampMicro, types.Date, types.DateTime, types.DecimalOf(10, 2), types.FixedBinaryOf(16),
 	} {
 		assert.Equal(t, typ, destination.OlakeType(destination.ArrowType(typ)), "%s", typ)
 	}
@@ -229,7 +240,9 @@ func TestOlakeTypeRoundTrip(t *testing.T) {
 		assert.Equal(t, types.String, destination.OlakeType(destination.ArrowType(typ)), "%s travels as string", typ)
 	}
 	assert.Equal(t, types.Unknown, destination.OlakeType(arrow.BinaryTypes.LargeString))
-	assert.Equal(t, types.Unknown, destination.OlakeType(arrow.FixedWidthTypes.Date32))
+	assert.Equal(t, types.Date, destination.OlakeType(arrow.FixedWidthTypes.Date32))
+	assert.Equal(t, types.DateTime, destination.OlakeType(&arrow.TimestampType{Unit: arrow.Nanosecond}),
+		"a timestamp without zone is a date-time")
 }
 
 func TestColumnsFits(t *testing.T) {
@@ -249,6 +262,7 @@ func TestColumnsFits(t *testing.T) {
 		{Name: "ts_ns", Type: &arrow.TimestampType{Unit: arrow.Nanosecond}},
 		{Name: "tstz_ns", Type: &arrow.TimestampType{Unit: arrow.Nanosecond, TimeZone: "UTC"}},
 		{Name: "ts_local", Type: &arrow.TimestampType{Unit: arrow.Microsecond}},
+		{Name: "day", Type: destination.ArrowType(types.Date)},
 		{Name: "i", Type: destination.ArrowType(types.String)}, // a duplicate name keeps the first
 	}, nil)
 	c := newColumns(schema)
@@ -287,6 +301,15 @@ func TestColumnsFits(t *testing.T) {
 		{"ts_local", types.TimestampNano, true},
 		{"ts_ns", types.String, false},
 		{"ts_ns", types.Int64, false},
+		// a date column takes only dates: Iceberg can't widen it to a timestamp
+		{"day", types.Date, true},
+		{"day", types.DateTime, false},
+		{"day", types.TimestampMicro, false},
+		{"ts", types.Date, true}, // a timestamptz column of an older sync
+		{"ts", types.DateTime, true},
+		{"ts_local", types.Date, true},
+		{"ts_local", types.DateTime, true},
+		{"s", types.Date, true},
 	}
 	for _, tc := range cases {
 		idx, ok := c.index[tc.col]

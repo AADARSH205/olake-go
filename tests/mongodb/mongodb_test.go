@@ -1,12 +1,16 @@
 package mongodb
 
 import (
+	"context"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/datazip-inc/olake/tests/testutils"
 	"github.com/datazip-inc/olake/tests/testutils/compatibility"
 	"github.com/datazip-inc/olake/tests/testutils/constants"
 	"github.com/datazip-inc/olake/tests/testutils/integration"
+	"github.com/datazip-inc/olake/tests/testutils/memory"
 	"github.com/datazip-inc/olake/tests/testutils/performance"
 	"github.com/datazip-inc/olake/tests/testutils/require"
 )
@@ -29,9 +33,10 @@ func mongodbTestConfig(t *testing.T, opts ...testutils.TestConfigOption) *testut
 // excluded column and filter. It builds a new value on every call, so a suite can change its own copy.
 func mongodbStreamSettings() testutils.StreamSettings {
 	return testutils.StreamSettings{
-		CursorField:     "id_cursor:id_int",
-		PartitionRegex:  "/{_id,identity}",
-		ExcludedColumns: []string{"excludedColumn"},
+		CursorField:           "id_cursor:id_int",
+		IcebergPartitionRegex: "/{_id,identity}",
+		ParquetPartitionRegex: "/{_id,null__id,}",
+		ExcludedColumns:       []string{"excludedColumn"},
 		FilterConfig: `{
 			"logical_operator": "And",
 			"conditions": [
@@ -78,24 +83,30 @@ func TestMongodbDiscover(t *testing.T) {
 // update sync, and their destination types.
 func mongodbSyncConfig(t *testing.T, opts ...testutils.TestConfigOption) *integration.TestHandler {
 	cfg := mongodbBaseConfig(t, opts...)
-	cfg.Tables[mongodbDefaultTableKey].ExpectedData = ExpectedMongoData
+	setMongoExpectedRows(cfg.Tables[mongodbDefaultTableKey])
 	cfg.Tables[mongodbDefaultTableKey].DestinationDataTypeSchema = MongoToDestinationSchema
-	cfg.Tables[mongodbDefaultTableKey].ExpectedUpdatedData = ExpectedUpdatedData
 	cfg.Tables[mongodbDefaultTableKey].UpdatedDestinationDataTypeSchema = UpdatedMongoToDestinationSchema
 	return cfg
 }
 
 func TestMongodbSync(t *testing.T) {
 	t.Parallel()
-	mongodbSyncConfig(t).TestSync(t)
+	cfg := mongodbSyncConfig(t)
+	cfg.TestSync(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.CDCSteps(), Parquet: cfg.CDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.IncrementalSteps(), Parquet: cfg.IncrementalSteps()},
+	})
 }
 
 func TestMongodb2PC(t *testing.T) {
 	t.Parallel()
 	cfg := mongodbBaseConfig(t)
-	cfg.Tables[mongodbDefaultTableKey].ExpectedData = ExpectedMongoData
+	setMongo2PCExpectedRows(cfg.Tables[mongodbDefaultTableKey])
 	cfg.Tables[mongodbDefaultTableKey].DestinationDataTypeSchema = MongoToDestinationSchema
-	cfg.Test2PCIntegration(t)
+	cfg.Test2PCIntegration(t, []integration.SyncRun{
+		{Mode: "cdc", SeedOp: "add", Iceberg: cfg.TwoPCCDCSteps()},
+		{Mode: "incremental", SeedOp: "add", Iceberg: cfg.TwoPCIncrementalSteps(), KeepIcebergTables: true},
+	})
 }
 
 func TestMongodbPerformance(t *testing.T) {
@@ -111,6 +122,53 @@ func TestMongodbPerformance(t *testing.T) {
 	}
 
 	perf.TestPerformance(t)
+}
+
+// TestMongodbMemory runs every memory case, one after another on its own freshly seeded collection.
+func TestMongodbMemory(t *testing.T) {
+	testCases := map[string]struct {
+		seed string
+		memory.TestHandler
+	}{
+		"legacy_normal_cdc": {"memory_seed", memory.TestHandler{SyncMode: "cdc",
+			BackfillMemoryLimitMiB: 2000, BackfillGoMiB: 450, ChangesMemoryLimitMiB: 1500, ChangesGoMiB: 450}},
+		"legacy_normal_incremental": {"memory_seed", memory.TestHandler{SyncMode: "incremental",
+			BackfillMemoryLimitMiB: 2000, BackfillGoMiB: 450, ChangesMemoryLimitMiB: 1400, ChangesGoMiB: 450}},
+		"arrow_normal_cdc": {"memory_seed", memory.TestHandler{SyncMode: "cdc", UseArrowWriter: true,
+			BackfillMemoryLimitMiB: 2700, BackfillGoMiB: 1400, ChangesMemoryLimitMiB: 1600, ChangesGoMiB: 800}},
+		"arrow_normal_incremental": {"memory_seed", memory.TestHandler{SyncMode: "incremental", UseArrowWriter: true,
+			BackfillMemoryLimitMiB: 2500, BackfillGoMiB: 1400, ChangesMemoryLimitMiB: 1400, ChangesGoMiB: 700}},
+		"legacy_nested_full_refresh": {"memory_nested_seed", memory.TestHandler{SyncMode: "full_refresh",
+			BackfillMemoryLimitMiB: 2400, BackfillGoMiB: 650}},
+		"arrow_nested_full_refresh": {"memory_nested_seed", memory.TestHandler{SyncMode: "full_refresh", UseArrowWriter: true,
+			BackfillMemoryLimitMiB: 3700, BackfillGoMiB: 2200}},
+		// A 128 MiB batch fills at about 800 large or 9 bigdocs documents, so the legacy large and bigdocs Go peaks depend on
+		// whether both threads hold a full batch at once, and swing more than DefaultGoBand allows.
+		"legacy_large_full_refresh": {"memory_large_seed", memory.TestHandler{SyncMode: "full_refresh", GoBand: 0.30,
+			BackfillMemoryLimitMiB: 3700, BackfillGoMiB: 1400}},
+		"legacy_bigdocs_full_refresh": {"memory_bigdocs_seed", memory.TestHandler{SyncMode: "full_refresh", GoBand: 0.30,
+			BackfillMemoryLimitMiB: 4500, BackfillGoMiB: 1350}},
+		"arrow_large_full_refresh": {"memory_large_seed", memory.TestHandler{SyncMode: "full_refresh", UseArrowWriter: true,
+			BackfillMemoryLimitMiB: 3900, BackfillGoMiB: 2550}},
+	}
+	for _, name := range slices.Sorted(maps.Keys(testCases)) {
+		t.Run(name, func(t *testing.T) {
+			memoryTest := testCases[name]
+			cfg, err := testutils.NewTestConfig(t, constants.MongoDB, "olake_mongodb_test", ExecuteQuery)
+			require.NoError(t, err, "failed to build the test config")
+			// The cursor is read by the incremental cases only.
+			cfg.Tables = map[string]*testutils.TableSpec{mongodbDefaultTableKey: {StreamSettings: testutils.StreamSettings{CursorField: "col_ts"}}}
+
+			cfg.ExecuteQuery(t.Context(), t, cfg, "drop")
+			cfg.ExecuteQuery(t.Context(), t, cfg, memoryTest.seed)
+			if !testutils.KeepTestData() {
+				t.Cleanup(func() { cfg.ExecuteQuery(context.WithoutCancel(t.Context()), t, cfg, "drop") })
+			}
+
+			memoryTest.TestConfig = cfg
+			memoryTest.TestMemory(t)
+		})
+	}
 }
 
 // TestMongodbCompatibility pins the backward-compatibility contract for the driver owning the v5 gate
@@ -129,4 +187,15 @@ func TestMongodbCompatibility(t *testing.T) {
 		CDCColumnsSchema:  ExpectedMongoDBDefaultCDCColumnsSchema,
 	}
 	testHandler.RunBackwardCompatibility(t)
+}
+
+// TestMongodbClearDestination runs clear-destination on three streams whose destination tables the suite writes
+// itself, on Iceberg and on Parquet, and checks the destination and the state after it clears one stream and after it
+// clears all three (integration.TestClearDestination). MongoDB keeps its change stream position per stream, so the state has stream entries only.
+func TestMongodbClearDestination(t *testing.T) {
+	t.Parallel()
+	conf := mongodbTestConfig(t)
+	tables := integration.ClearDestinationTables()
+	cfg := integration.NewHandler(t, conf, tables)
+	cfg.TestClearDestination(t, nil)
 }

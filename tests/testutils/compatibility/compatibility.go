@@ -145,7 +145,7 @@ func (th *TestHandler) runCompatibilityBaseline(t *testing.T, baselineVersion st
 		t.Logf("compatibility: %s", note)
 	}
 
-	groups := compatibilitySyncModeGroups(driver)
+	groups := compatibilitySyncModeGroups(driver, ruleSpec)
 	require.NotEmpty(t, groups, "no compatibility scenarios for driver %s against this baseline", driver)
 	// Whichever side fails first stops every group at its next sync mode boundary: the comparison
 	// is skipped either way, so the remaining syncs would be minutes of output nothing reads.

@@ -318,7 +318,6 @@ func rawSettings(template string) destination.TableSettings {
 	settings.Raw = true
 	settings.PartitionRegex = template
 	settings.Partition = pipelinePartitionFields(template, func(s string) string { return strings.ToLower(strings.ReplaceAll(s, " ", "_")) })
-	settings.SourceNames = map[string]string{"region_name": "Region Name", constants.OlakeID: constants.OlakeID}
 	settings.Schema = arrow.NewSchema([]arrow.Field{
 		{Name: cdcLSN, Type: arrow.BinaryTypes.String, Nullable: true},
 		{Name: constants.CdcTimestamp, Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: true},

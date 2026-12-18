@@ -1880,8 +1880,11 @@ type ArrowPayload_FileMetadata struct {
 	FilePath        string                                      `protobuf:"bytes,2,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
 	RecordCount     int64                                       `protobuf:"varint,3,opt,name=record_count,json=recordCount,proto3" json:"record_count,omitempty"`
 	PartitionValues []*ArrowPayload_FileMetadata_PartitionValue `protobuf:"bytes,5,rep,name=partition_values,json=partitionValues,proto3" json:"partition_values,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Data files: the NaN values of each float and double column, by field ID, zeros included. The
+	// Parquet footer has no NaN count, and its min/max leave NaN out.
+	NanValueCounts map[int32]int64 `protobuf:"bytes,6,rep,name=nan_value_counts,json=nanValueCounts,proto3" json:"nan_value_counts,omitempty" protobuf_key:"varint,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ArrowPayload_FileMetadata) Reset() {
@@ -1938,6 +1941,13 @@ func (x *ArrowPayload_FileMetadata) GetRecordCount() int64 {
 func (x *ArrowPayload_FileMetadata) GetPartitionValues() []*ArrowPayload_FileMetadata_PartitionValue {
 	if x != nil {
 		return x.PartitionValues
+	}
+	return nil
+}
+
+func (x *ArrowPayload_FileMetadata) GetNanValueCounts() map[int32]int64 {
+	if x != nil {
+		return x.NanValueCounts
 	}
 	return nil
 }
@@ -2360,7 +2370,7 @@ type ArrowPayload_DeletionVectorBatch_Entry struct {
 
 func (x *ArrowPayload_DeletionVectorBatch_Entry) Reset() {
 	*x = ArrowPayload_DeletionVectorBatch_Entry{}
-	mi := &file_records_ingest_proto_msgTypes[27]
+	mi := &file_records_ingest_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2372,7 +2382,7 @@ func (x *ArrowPayload_DeletionVectorBatch_Entry) String() string {
 func (*ArrowPayload_DeletionVectorBatch_Entry) ProtoMessage() {}
 
 func (x *ArrowPayload_DeletionVectorBatch_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_records_ingest_proto_msgTypes[27]
+	mi := &file_records_ingest_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2420,7 +2430,7 @@ type TableIndexScanBatch_Entry struct {
 
 func (x *TableIndexScanBatch_Entry) Reset() {
 	*x = TableIndexScanBatch_Entry{}
-	mi := &file_records_ingest_proto_msgTypes[29]
+	mi := &file_records_ingest_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2432,7 +2442,7 @@ func (x *TableIndexScanBatch_Entry) String() string {
 func (*TableIndexScanBatch_Entry) ProtoMessage() {}
 
 func (x *TableIndexScanBatch_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_records_ingest_proto_msgTypes[29]
+	mi := &file_records_ingest_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2480,7 +2490,7 @@ type ReadRowsRequest_Row struct {
 
 func (x *ReadRowsRequest_Row) Reset() {
 	*x = ReadRowsRequest_Row{}
-	mi := &file_records_ingest_proto_msgTypes[30]
+	mi := &file_records_ingest_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2492,7 +2502,7 @@ func (x *ReadRowsRequest_Row) String() string {
 func (*ReadRowsRequest_Row) ProtoMessage() {}
 
 func (x *ReadRowsRequest_Row) ProtoReflect() protoreflect.Message {
-	mi := &file_records_ingest_proto_msgTypes[30]
+	mi := &file_records_ingest_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2533,7 +2543,7 @@ type ReadRowsRequest_FileRows struct {
 
 func (x *ReadRowsRequest_FileRows) Reset() {
 	*x = ReadRowsRequest_FileRows{}
-	mi := &file_records_ingest_proto_msgTypes[31]
+	mi := &file_records_ingest_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2545,7 +2555,7 @@ func (x *ReadRowsRequest_FileRows) String() string {
 func (*ReadRowsRequest_FileRows) ProtoMessage() {}
 
 func (x *ReadRowsRequest_FileRows) ProtoReflect() protoreflect.Message {
-	mi := &file_records_ingest_proto_msgTypes[31]
+	mi := &file_records_ingest_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2589,7 +2599,7 @@ type ReadRowsBatch_Row struct {
 
 func (x *ReadRowsBatch_Row) Reset() {
 	*x = ReadRowsBatch_Row{}
-	mi := &file_records_ingest_proto_msgTypes[32]
+	mi := &file_records_ingest_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2601,7 +2611,7 @@ func (x *ReadRowsBatch_Row) String() string {
 func (*ReadRowsBatch_Row) ProtoMessage() {}
 
 func (x *ReadRowsBatch_Row) ProtoReflect() protoreflect.Message {
-	mi := &file_records_ingest_proto_msgTypes[32]
+	mi := &file_records_ingest_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2774,15 +2784,16 @@ const file_records_ingest_proto_rawDesc = "" +
 	"\x05Range\x12&\n" +
 	"\x0fbatch_start_idx\x18\x01 \x01(\x05R\rbatchStartIdx\x12%\n" +
 	"\x0estart_position\x18\x02 \x01(\x03R\rstartPosition\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x05R\x05count\"\xb2\r\n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\"\xe4\x0e\n" +
 	"\fArrowPayload\x12B\n" +
 	"\x04type\x18\x01 \x01(\x0e2..io.olake.iceberg.rpc.ArrowPayload.PayloadTypeR\x04type\x12G\n" +
-	"\bmetadata\x18\x02 \x01(\v2+.io.olake.iceberg.rpc.ArrowPayload.MetadataR\bmetadata\x1a\x8a\x04\n" +
+	"\bmetadata\x18\x02 \x01(\v2+.io.olake.iceberg.rpc.ArrowPayload.MetadataR\bmetadata\x1a\xbc\x05\n" +
 	"\fFileMetadata\x12\x1b\n" +
 	"\tfile_type\x18\x01 \x01(\tR\bfileType\x12\x1b\n" +
 	"\tfile_path\x18\x02 \x01(\tR\bfilePath\x12!\n" +
 	"\frecord_count\x18\x03 \x01(\x03R\vrecordCount\x12i\n" +
-	"\x10partition_values\x18\x05 \x03(\v2>.io.olake.iceberg.rpc.ArrowPayload.FileMetadata.PartitionValueR\x0fpartitionValues\x1a\xb1\x02\n" +
+	"\x10partition_values\x18\x05 \x03(\v2>.io.olake.iceberg.rpc.ArrowPayload.FileMetadata.PartitionValueR\x0fpartitionValues\x12m\n" +
+	"\x10nan_value_counts\x18\x06 \x03(\v2C.io.olake.iceberg.rpc.ArrowPayload.FileMetadata.NanValueCountsEntryR\x0enanValueCounts\x1a\xb1\x02\n" +
 	"\x0ePartitionValue\x12\x1d\n" +
 	"\tint_value\x18\x01 \x01(\x05H\x00R\bintValue\x12\x1f\n" +
 	"\n" +
@@ -2796,7 +2807,10 @@ const file_records_ingest_proto_rawDesc = "" +
 	"\vbytes_value\x18\a \x01(\fH\x00R\n" +
 	"bytesValue\x12%\n" +
 	"\rdecimal_value\x18\b \x01(\tH\x00R\fdecimalValueB\a\n" +
-	"\x05value\x1a\x82\x01\n" +
+	"\x05value\x1aA\n" +
+	"\x13NanValueCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\x05R\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\x1a\x82\x01\n" +
 	"\x11FileUploadRequest\x12\x1b\n" +
 	"\tfile_data\x18\x01 \x01(\fR\bfileData\x12\x1b\n" +
 	"\tfile_path\x18\x02 \x01(\tR\bfilePath\x12\x1b\n" +
@@ -2899,7 +2913,7 @@ func file_records_ingest_proto_rawDescGZIP() []byte {
 }
 
 var file_records_ingest_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_records_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_records_ingest_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_records_ingest_proto_goTypes = []any{
 	(IcebergPayload_PayloadType)(0),                  // 0: io.olake.iceberg.rpc.IcebergPayload.PayloadType
 	(IcebergPayload_DeleteMode)(0),                   // 1: io.olake.iceberg.rpc.IcebergPayload.DeleteMode
@@ -2931,13 +2945,14 @@ var file_records_ingest_proto_goTypes = []any{
 	(*ArrowPayload_DeletionVectorBatch)(nil),         // 27: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch
 	(*ArrowPayload_Metadata)(nil),                    // 28: io.olake.iceberg.rpc.ArrowPayload.Metadata
 	(*ArrowPayload_FileMetadata_PartitionValue)(nil), // 29: io.olake.iceberg.rpc.ArrowPayload.FileMetadata.PartitionValue
-	(*ArrowPayload_DeletionVectorBatch_Entry)(nil),   // 30: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.Entry
-	nil,                               // 31: io.olake.iceberg.rpc.ArrowIngestResponse.IcebergSchemasEntry
-	(*TableIndexScanBatch_Entry)(nil), // 32: io.olake.iceberg.rpc.TableIndexScanBatch.Entry
-	(*ReadRowsRequest_Row)(nil),       // 33: io.olake.iceberg.rpc.ReadRowsRequest.Row
-	(*ReadRowsRequest_FileRows)(nil),  // 34: io.olake.iceberg.rpc.ReadRowsRequest.FileRows
-	(*ReadRowsBatch_Row)(nil),         // 35: io.olake.iceberg.rpc.ReadRowsBatch.Row
-	nil,                               // 36: io.olake.iceberg.rpc.ReadRowsBatch.Row.ValuesEntry
+	nil, // 30: io.olake.iceberg.rpc.ArrowPayload.FileMetadata.NanValueCountsEntry
+	(*ArrowPayload_DeletionVectorBatch_Entry)(nil), // 31: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.Entry
+	nil,                               // 32: io.olake.iceberg.rpc.ArrowIngestResponse.IcebergSchemasEntry
+	(*TableIndexScanBatch_Entry)(nil), // 33: io.olake.iceberg.rpc.TableIndexScanBatch.Entry
+	(*ReadRowsRequest_Row)(nil),       // 34: io.olake.iceberg.rpc.ReadRowsRequest.Row
+	(*ReadRowsRequest_FileRows)(nil),  // 35: io.olake.iceberg.rpc.ReadRowsRequest.FileRows
+	(*ReadRowsBatch_Row)(nil),         // 36: io.olake.iceberg.rpc.ReadRowsBatch.Row
+	nil,                               // 37: io.olake.iceberg.rpc.ReadRowsBatch.Row.ValuesEntry
 }
 var file_records_ingest_proto_depIdxs = []int32{
 	0,  // 0: io.olake.iceberg.rpc.IcebergPayload.type:type_name -> io.olake.iceberg.rpc.IcebergPayload.PayloadType
@@ -2953,39 +2968,40 @@ var file_records_ingest_proto_depIdxs = []int32{
 	24, // 10: io.olake.iceberg.rpc.FilePositionMap.ranges:type_name -> io.olake.iceberg.rpc.FilePositionMap.Range
 	2,  // 11: io.olake.iceberg.rpc.ArrowPayload.type:type_name -> io.olake.iceberg.rpc.ArrowPayload.PayloadType
 	28, // 12: io.olake.iceberg.rpc.ArrowPayload.metadata:type_name -> io.olake.iceberg.rpc.ArrowPayload.Metadata
-	31, // 13: io.olake.iceberg.rpc.ArrowIngestResponse.icebergSchemas:type_name -> io.olake.iceberg.rpc.ArrowIngestResponse.IcebergSchemasEntry
-	32, // 14: io.olake.iceberg.rpc.TableIndexScanBatch.entries:type_name -> io.olake.iceberg.rpc.TableIndexScanBatch.Entry
+	32, // 13: io.olake.iceberg.rpc.ArrowIngestResponse.icebergSchemas:type_name -> io.olake.iceberg.rpc.ArrowIngestResponse.IcebergSchemasEntry
+	33, // 14: io.olake.iceberg.rpc.TableIndexScanBatch.entries:type_name -> io.olake.iceberg.rpc.TableIndexScanBatch.Entry
 	1,  // 15: io.olake.iceberg.rpc.MigrateEqualityDeletesRequest.target_mode:type_name -> io.olake.iceberg.rpc.IcebergPayload.DeleteMode
-	34, // 16: io.olake.iceberg.rpc.ReadRowsRequest.files:type_name -> io.olake.iceberg.rpc.ReadRowsRequest.FileRows
-	35, // 17: io.olake.iceberg.rpc.ReadRowsBatch.rows:type_name -> io.olake.iceberg.rpc.ReadRowsBatch.Row
+	35, // 16: io.olake.iceberg.rpc.ReadRowsRequest.files:type_name -> io.olake.iceberg.rpc.ReadRowsRequest.FileRows
+	36, // 17: io.olake.iceberg.rpc.ReadRowsBatch.rows:type_name -> io.olake.iceberg.rpc.ReadRowsBatch.Row
 	20, // 18: io.olake.iceberg.rpc.IcebergPayload.Metadata.schema:type_name -> io.olake.iceberg.rpc.IcebergPayload.SchemaField
 	21, // 19: io.olake.iceberg.rpc.IcebergPayload.Metadata.partition_fields:type_name -> io.olake.iceberg.rpc.IcebergPayload.PartitionField
 	1,  // 20: io.olake.iceberg.rpc.IcebergPayload.Metadata.delete_mode:type_name -> io.olake.iceberg.rpc.IcebergPayload.DeleteMode
 	23, // 21: io.olake.iceberg.rpc.IcebergPayload.IceRecord.fields:type_name -> io.olake.iceberg.rpc.IcebergPayload.IceRecord.FieldValue
 	29, // 22: io.olake.iceberg.rpc.ArrowPayload.FileMetadata.partition_values:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileMetadata.PartitionValue
-	30, // 23: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.entries:type_name -> io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.Entry
-	25, // 24: io.olake.iceberg.rpc.ArrowPayload.Metadata.file_metadata:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileMetadata
-	26, // 25: io.olake.iceberg.rpc.ArrowPayload.Metadata.file_upload:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileUploadRequest
-	27, // 26: io.olake.iceberg.rpc.ArrowPayload.Metadata.deletion_vectors:type_name -> io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch
-	29, // 27: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.Entry.partition_values:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileMetadata.PartitionValue
-	33, // 28: io.olake.iceberg.rpc.ReadRowsRequest.FileRows.rows:type_name -> io.olake.iceberg.rpc.ReadRowsRequest.Row
-	36, // 29: io.olake.iceberg.rpc.ReadRowsBatch.Row.values:type_name -> io.olake.iceberg.rpc.ReadRowsBatch.Row.ValuesEntry
-	23, // 30: io.olake.iceberg.rpc.ReadRowsBatch.Row.ValuesEntry.value:type_name -> io.olake.iceberg.rpc.IcebergPayload.IceRecord.FieldValue
-	3,  // 31: io.olake.iceberg.rpc.RecordIngestService.SendRecords:input_type -> io.olake.iceberg.rpc.IcebergPayload
-	11, // 32: io.olake.iceberg.rpc.ArrowIngestService.IcebergAPI:input_type -> io.olake.iceberg.rpc.ArrowPayload
-	13, // 33: io.olake.iceberg.rpc.TableIndexService.ScanTableForIndexing:input_type -> io.olake.iceberg.rpc.TableIndexScanRequest
-	15, // 34: io.olake.iceberg.rpc.TableIndexService.MigrateEqualityDeletes:input_type -> io.olake.iceberg.rpc.MigrateEqualityDeletesRequest
-	17, // 35: io.olake.iceberg.rpc.TableIndexService.ReadRows:input_type -> io.olake.iceberg.rpc.ReadRowsRequest
-	4,  // 36: io.olake.iceberg.rpc.RecordIngestService.SendRecords:output_type -> io.olake.iceberg.rpc.RecordIngestResponse
-	12, // 37: io.olake.iceberg.rpc.ArrowIngestService.IcebergAPI:output_type -> io.olake.iceberg.rpc.ArrowIngestResponse
-	14, // 38: io.olake.iceberg.rpc.TableIndexService.ScanTableForIndexing:output_type -> io.olake.iceberg.rpc.TableIndexScanBatch
-	16, // 39: io.olake.iceberg.rpc.TableIndexService.MigrateEqualityDeletes:output_type -> io.olake.iceberg.rpc.MigrateEqualityDeletesResponse
-	18, // 40: io.olake.iceberg.rpc.TableIndexService.ReadRows:output_type -> io.olake.iceberg.rpc.ReadRowsBatch
-	36, // [36:41] is the sub-list for method output_type
-	31, // [31:36] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	30, // 23: io.olake.iceberg.rpc.ArrowPayload.FileMetadata.nan_value_counts:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileMetadata.NanValueCountsEntry
+	31, // 24: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.entries:type_name -> io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.Entry
+	25, // 25: io.olake.iceberg.rpc.ArrowPayload.Metadata.file_metadata:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileMetadata
+	26, // 26: io.olake.iceberg.rpc.ArrowPayload.Metadata.file_upload:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileUploadRequest
+	27, // 27: io.olake.iceberg.rpc.ArrowPayload.Metadata.deletion_vectors:type_name -> io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch
+	29, // 28: io.olake.iceberg.rpc.ArrowPayload.DeletionVectorBatch.Entry.partition_values:type_name -> io.olake.iceberg.rpc.ArrowPayload.FileMetadata.PartitionValue
+	34, // 29: io.olake.iceberg.rpc.ReadRowsRequest.FileRows.rows:type_name -> io.olake.iceberg.rpc.ReadRowsRequest.Row
+	37, // 30: io.olake.iceberg.rpc.ReadRowsBatch.Row.values:type_name -> io.olake.iceberg.rpc.ReadRowsBatch.Row.ValuesEntry
+	23, // 31: io.olake.iceberg.rpc.ReadRowsBatch.Row.ValuesEntry.value:type_name -> io.olake.iceberg.rpc.IcebergPayload.IceRecord.FieldValue
+	3,  // 32: io.olake.iceberg.rpc.RecordIngestService.SendRecords:input_type -> io.olake.iceberg.rpc.IcebergPayload
+	11, // 33: io.olake.iceberg.rpc.ArrowIngestService.IcebergAPI:input_type -> io.olake.iceberg.rpc.ArrowPayload
+	13, // 34: io.olake.iceberg.rpc.TableIndexService.ScanTableForIndexing:input_type -> io.olake.iceberg.rpc.TableIndexScanRequest
+	15, // 35: io.olake.iceberg.rpc.TableIndexService.MigrateEqualityDeletes:input_type -> io.olake.iceberg.rpc.MigrateEqualityDeletesRequest
+	17, // 36: io.olake.iceberg.rpc.TableIndexService.ReadRows:input_type -> io.olake.iceberg.rpc.ReadRowsRequest
+	4,  // 37: io.olake.iceberg.rpc.RecordIngestService.SendRecords:output_type -> io.olake.iceberg.rpc.RecordIngestResponse
+	12, // 38: io.olake.iceberg.rpc.ArrowIngestService.IcebergAPI:output_type -> io.olake.iceberg.rpc.ArrowIngestResponse
+	14, // 39: io.olake.iceberg.rpc.TableIndexService.ScanTableForIndexing:output_type -> io.olake.iceberg.rpc.TableIndexScanBatch
+	16, // 40: io.olake.iceberg.rpc.TableIndexService.MigrateEqualityDeletes:output_type -> io.olake.iceberg.rpc.MigrateEqualityDeletesResponse
+	18, // 41: io.olake.iceberg.rpc.TableIndexService.ReadRows:output_type -> io.olake.iceberg.rpc.ReadRowsBatch
+	37, // [37:42] is the sub-list for method output_type
+	32, // [32:37] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_records_ingest_proto_init() }
@@ -3024,7 +3040,7 @@ func file_records_ingest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_records_ingest_proto_rawDesc), len(file_records_ingest_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   34,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import io.olake.iceberg.rpc.RecordIngest.ArrowPayload;
 import io.olake.iceberg.tableoperator.ArrowDeletionVectorWriter;
+import io.olake.iceberg.tableoperator.DataFileMetrics;
 import io.olake.iceberg.tableoperator.DeleteMode;
 import io.grpc.stub.StreamObserver;
 
@@ -118,12 +119,13 @@ public class OlakeArrowIngester extends ArrowIngestServiceGrpc.ArrowIngestServic
                             }
                             case FILE_TYPE_POSITIONAL_DELETE -> {
                                 session.op.registerPosDeleteFiles(threadId, session.icebergTable, filePath, upload.size(),
-                                        recordCount, fileMeta.getPartitionValuesList());
+                                        upload.metrics(), recordCount, fileMeta.getPartitionValuesList());
                                 posDeleteFileCount++;
                             }
                             case FILE_TYPE_DATA -> {
                                 session.op.registerDataFiles(threadId, session.icebergTable, filePath, upload.size(),
-                                        upload.metrics(), fileMeta.getPartitionValuesList());
+                                        DataFileMetrics.withNaNCounts(upload.metrics(), fileMeta.getNanValueCountsMap()),
+                                        fileMeta.getPartitionValuesList());
                                 dataFileCount++;
                             }
                             default -> LOGGER.warn("{} Unknown file type '{}' for path: {}", requestId, fileType, filePath);

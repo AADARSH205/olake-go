@@ -159,6 +159,13 @@ func (c pathCase) todayValues(t *testing.T, r row) map[string]any {
 			require.NoError(t, err)
 			v = d
 		}
+		// a date and a date-time without zone as the source sends them
+		if f.Type.ID() == arrow.DATE32 {
+			v = typeutils.NewDate(v.(time.Time))
+		}
+		if tsType, isTimestamp := f.Type.(*arrow.TimestampType); isTimestamp && tsType.TimeZone == "" {
+			v = typeutils.NewDateTime(v.(time.Time))
+		}
 		key := f.Name
 		if c.sourceKeys {
 			key = c.sources[i]
@@ -172,14 +179,9 @@ func (c pathCase) todayValues(t *testing.T, r row) map[string]any {
 
 func (c pathCase) settings() destination.TableSettings {
 	resolve := c.resolve()
-	names := map[string]string{constants.OlakeID: constants.OlakeID, constants.OlakeTimestamp: constants.OlakeTimestamp}
-	for i, f := range c.fields {
-		names[f.Name] = c.sources[i]
-	}
 	return destination.TableSettings{
 		PartitionRegex: c.template,
 		Partition:      pipelinePartitionFields(c.template, resolve),
-		SourceNames:    names,
 		Raw:            c.sourceKeys,
 	}
 }
@@ -232,6 +234,16 @@ func pathCases() []pathCase {
 			name: "timestamp without granularity", template: "/{ts, , }",
 			sources: []string{"ts"}, fields: []arrow.Field{field("ts", tsType)},
 			rows: []row{{"ts": ts("2024-05-06T07:08:09.123456Z")}, {"ts": ts("2024-05-06T07:08:09Z")}},
+		},
+		{
+			name: "date values", template: "/{born, , }/{born,,YYYY}/{born,,MM}/{born,,DD}",
+			sources: []string{"born"}, fields: []arrow.Field{field("born", arrow.FixedWidthTypes.Date32)},
+			rows: []row{{"born": ts("2024-03-09T00:00:00Z")}, {"born": ts("1969-12-31T00:00:00Z")}, {"born": nil}},
+		},
+		{
+			name: "date-time values without zone", template: "/{seen, , }/{seen,,HH}",
+			sources: []string{"seen"}, fields: []arrow.Field{field("seen", &arrow.TimestampType{Unit: arrow.Microsecond})},
+			rows: []row{{"seen": ts("2024-03-10T10:00:00.123456Z")}, {"seen": ts("2024-03-10T23:59:59Z")}},
 		},
 		{
 			name: "now() reads _olake_timestamp", template: "/{now(), , YYYY}-{now(),,MM}/{now(),,DD}/x",

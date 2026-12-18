@@ -635,17 +635,16 @@ public class IcebergTableOperator {
           }
      }
 
-     public void registerPosDeleteFiles(String threadId, Table table, String filePath, long fileSize,
+     /** metrics: with full file_path bounds, so a delete file of one data file covers only that file. */
+     public void registerPosDeleteFiles(String threadId, Table table, String filePath, long fileSize, Metrics metrics,
                long recordCount, List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
           try {
-               // TODO(REG-1, streaming-upload PR): registered without metrics, so no file_path bounds; a delete Go
-               // stamps with the wrong partition (writer.go apply) is never applied. Staging's delete files carried
-               // file_path bounds (file-scoped), so they worked. Fix: withMetrics(MetricsConfig.forPositionDelete).
                FileMetadata.Builder deleteFileBuilder = FileMetadata.deleteFileBuilder(table.spec())
                          .ofPositionDeletes()
                          .withPath(filePath)
                          .withFormat(FileFormat.PARQUET)
                          .withFileSizeInBytes(fileSize)
+                         .withMetrics(metrics)
                          .withRecordCount(recordCount);
 
                if (partitionValues != null && !partitionValues.isEmpty()) {

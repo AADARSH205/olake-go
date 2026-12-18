@@ -90,6 +90,8 @@ type FileInfo struct {
 	Partition Partition
 	Rows      int64
 	Bytes     int64
+	// NaNs is the NaN values of each float column, by Iceberg field ID; nil without field IDs.
+	NaNs map[int32]int64
 }
 
 // Position is one row to delete. PositionDelete kind only.
@@ -216,6 +218,9 @@ func (w *FileWriter) Write(ctx context.Context, p Partition, rec arrow.RecordBat
 }
 
 // keepUnderCap flushes the largest buffered row groups until this Writer is back under its cap.
+// TODO: also bound the open files. An open file keeps its column writers after a flush, and the cap
+// counts none of that memory, so many partitions times many columns can run out of memory. Close
+// the least recently written files when open files × columns pass a limit.
 func (w *FileWriter) keepUnderCap() error {
 	limit := bufferRowGroups * w.spec.Props.RowGroupBytes
 	for w.buffered > limit {
@@ -451,7 +456,7 @@ func (w *FileWriter) closeFiles(ctx context.Context, files ...*openFile) error {
 		if err != nil {
 			return fmt.Errorf("failed to close %s file %s: %w", w.spec.Kind, f.info.Path, err)
 		}
-		f.info.Rows, f.info.Bytes = f.file.Rows(), size
+		f.info.Rows, f.info.Bytes, f.info.NaNs = f.file.Rows(), size, f.file.NaNCounts()
 		return nil
 	})
 	for _, f := range files {

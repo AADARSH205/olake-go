@@ -269,7 +269,7 @@ func changes(cur *arrow.Schema, proposed []arrow.Field) (need []arrow.Field, err
 	// comes twice. A source key "" becomes an empty name (utils.Reformat), which no column may have.
 	for _, p := range proposed {
 		if p.Name == "" {
-			return nil, errors.New("proposed column has no name")
+			return nil, errors.New("a source column has no name, which Iceberg can't store: name it in the source")
 		}
 		idx := cur.FieldIndices(p.Name)
 		if len(idx) == 0 {

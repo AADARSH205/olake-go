@@ -174,9 +174,6 @@ func (w *icebergWriter) apply(ctx context.Context, ids *array.String, plan []row
 		if p.posDelete && w.seen == nil && p.prevRow < 0 {
 			// An index hit carries no partition (types.RowLocation has none), so the delete goes
 			// to the partition being written, as in earlier versions.
-			// TODO(REG-1, streaming-upload PR): on partitioned tables a key-only delete or partition move
-			// puts the delete in the wrong partition, so Spark/Trino/Flink never apply it. Staging works
-			// because its delete files carry file_path bounds, which make them file-scoped, not partition-scoped.
 			prev.part = at[i].part
 		}
 		switch {
@@ -202,7 +199,8 @@ func (w *icebergWriter) apply(ctx context.Context, ids *array.String, plan []row
 
 // writeDeletes writes one record's deletes, grouped by partition in first-seen order: one
 // equality-delete record (the _olake_id column) per partition, and the position deletes per
-// partition of the rows they delete.
+// partition of the rows they delete. Equality mode writes one position-delete file per data file, as
+// earlier versions did: a partition-wide one would fail a compaction of that partition meanwhile.
 func (w *icebergWriter) writeDeletes(ctx context.Context, eqDel []equalityDelete, posDel []rowRef) error {
 	if len(eqDel) > 0 {
 		if w.eq == nil {
@@ -232,6 +230,9 @@ func (w *icebergWriter) writeDeletes(ctx context.Context, eqDel []equalityDelete
 		var order []filewriter.Partition
 		rows := map[string][]filewriter.Position{}
 		for _, d := range posDel {
+			if w.eq != nil { // equality mode: one delete file per data file
+				d.part.Key = d.loc.FilePath
+			}
 			if _, ok := rows[d.part.Key]; !ok {
 				order = append(order, d.part)
 			}

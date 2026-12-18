@@ -539,6 +539,8 @@ func goValue(arr arrow.Array, i int) any {
 		return slices.Clone(a.Value(i))
 	case *array.Timestamp:
 		return int64(a.Value(i))
+	case *array.Date32:
+		return a.Value(i).ToTime()
 	case *array.Decimal128:
 		return typeutils.DecimalText(a.Value(i), a.DataType().(*arrow.Decimal128Type).Scale)
 	}

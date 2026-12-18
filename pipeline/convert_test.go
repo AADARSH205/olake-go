@@ -41,6 +41,10 @@ func todayArrowType(icebergType string) arrow.DataType {
 		return arrow.PrimitiveTypes.Float64
 	case "timestamptz":
 		return arrow.FixedWidthTypes.Timestamp_us
+	case "timestamp":
+		return &arrow.TimestampType{Unit: arrow.Microsecond}
+	case "date":
+		return arrow.FixedWidthTypes.Date32
 	case "binary":
 		return arrow.BinaryTypes.Binary
 	default:
@@ -436,6 +440,36 @@ func TestOptimisticBuildWiderColumn(t *testing.T) {
 	assert.Equal(t, int64(1<<40), got[1]["n"])
 }
 
+// A source column can be named "" (a CSV exported with its index). It must count as a column T lacks,
+// or as one a value doesn't fit, never as "the row fits": that would commit half-filled rows.
+func TestOptimisticBuildEmptyColumnName(t *testing.T) {
+	cases := []struct {
+		name  string
+		cols  map[string]types.DataType
+		value any
+	}{
+		{"the table lacks the column",
+			map[string]types.DataType{"id": types.Int64, "a": types.String, "b": types.String}, int64(1)},
+		{"the value does not fit the column",
+			map[string]types.DataType{"id": types.Int64, "a": types.String, "b": types.String, "": types.Int64}, "text"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var rows []types.RawRecord
+			for i := range 200 { // map order is random: many rows, so a lost value shows on every run
+				rows = append(rows, row(i, "r", map[string]any{"id": int64(i), "a": "a", "b": "b", "": tc.value}))
+			}
+			got := committedRows(runV2(t, &fakeEngine{}, testStream("emptyname", tc.cols), 1000, rows))
+			require.Len(t, got, len(rows))
+			for _, r := range got {
+				for _, col := range []string{"id", "a", "b", ""} {
+					require.NotNil(t, r[col], "column %q lost its value", col)
+				}
+			}
+		})
+	}
+}
+
 func TestOptimisticBuildMisfitAfterEvolve(t *testing.T) {
 	e := &fakeEngine{ignoreAsk: true} // answers with the old schema, without an error
 	s := testStream("misfit", map[string]types.DataType{"n": types.Int32})
@@ -602,6 +636,32 @@ func TestConvertTimestampUnits(t *testing.T) {
 		arrow.Microsecond: when.UnixMicro(), arrow.Nanosecond: when.UnixNano(),
 	} {
 		assert.Equal(t, arrow.Timestamp(want), timestampIn(unit, when), unit.String())
+	}
+}
+
+func TestConvertDateAndDateTime(t *testing.T) {
+	day := time.Date(1969, 12, 31, 0, 0, 0, 0, time.UTC)
+	wall := time.Date(2024, 3, 10, 10, 0, 0, 123456000, time.UTC)
+
+	dates := array.NewDate32Builder(memory.DefaultAllocator)
+	defer dates.Release()
+	require.NoError(t, appendValueToBuilder(dates, typeutils.NewDate(day)))
+	require.NoError(t, appendValueToBuilder(dates, "2024-03-10"))
+	arr := dates.NewDate32Array()
+	defer arr.Release()
+	assert.Equal(t, []arrow.Date32{-1, arrow.Date32FromTime(wall)}, arr.Date32Values())
+
+	// a date-time without zone stores its wall clock read as UTC; a date in a timestamptz column
+	// (a table of an older sync) is midnight UTC
+	for _, typ := range []arrow.DataType{destination.ArrowType(types.DateTime), destination.ArrowType(types.TimestampMicro)} {
+		b := array.NewTimestampBuilder(memory.DefaultAllocator, typ.(*arrow.TimestampType))
+		require.NoError(t, appendValueToBuilder(b, typeutils.NewDateTime(wall)))
+		require.NoError(t, appendValueToBuilder(b, typeutils.NewDate(day)))
+		ts := b.NewTimestampArray()
+		assert.Equal(t, []arrow.Timestamp{arrow.Timestamp(wall.UnixMicro()), arrow.Timestamp(day.UnixMicro())},
+			ts.TimestampValues(), "%s", typ)
+		ts.Release()
+		b.Release()
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
@@ -43,7 +44,8 @@ type parquetFile struct {
 	nsCtx    context.Context // for nanosecond timestamps: written as they are; nil when the file has none
 	def      []int16         // definition levels, reused across columns
 	rows     int64
-	buffered int64 // bytes the open row group holds
+	nans     []int64 // NaN values per column; stays 0 for a column that is not a float
+	buffered int64   // bytes the open row group holds
 }
 
 // writerOnly hides the Output's Close from arrow-go's writer, which closes an io.Closer sink itself.
@@ -81,7 +83,8 @@ func createFile(out Output, s *arrow.Schema, props Props) (*parquetFile, error) 
 		return nil, fmt.Errorf("failed to start the parquet file: %w", err)
 	}
 	// Background: the context only carries pqarrow's settings. Write checks cancellation.
-	f := &parquetFile{out: out, w: w, schema: s, props: props, ctx: pqarrow.NewArrowWriteContext(context.Background(), nil)}
+	f := &parquetFile{out: out, w: w, schema: s, props: props, nans: make([]int64, s.NumFields()),
+		ctx: pqarrow.NewArrowWriteContext(context.Background(), nil)}
 	if slices.ContainsFunc(s.Fields(), func(field arrow.Field) bool { return isNanos(field.Type) }) {
 		// pqarrow turns nanoseconds into microseconds in a V1_0 file (Iceberg's) unless told the
 		// unit; the column is annotated NANOS, so its values must stay nanoseconds.
@@ -144,9 +147,8 @@ func (f *parquetFile) Write(ctx context.Context, rec arrow.RecordBatch) error {
 		}
 		f.rg = rg
 	}
-	// TODO(perf follow-up PR): each file encodes its columns one at a time.
-	// Decide there whether to encode them in parallel; Writers already run in parallel, so measure
-	// CPU and memory before and after.
+	// TODO: each file encodes its columns one at a time. Before encoding them in parallel, measure
+	// CPU and memory: Writers already run in parallel.
 	for i, field := range f.schema.Fields() { // ParquetSchema keeps the Arrow column order
 		cw, err := f.rg.Column(i)
 		if err != nil {
@@ -164,6 +166,7 @@ func (f *parquetFile) Write(ctx context.Context, rec arrow.RecordBatch) error {
 		if err := pqarrow.WriteArrowToColumn(wctx, cw, rec.Column(i), def, nil, field.Nullable); err != nil {
 			return destination.WriteFailure(fmt.Errorf("failed to write column %s: %w", field.Name, err))
 		}
+		f.nans[i] += countNaNs(rec.Column(i))
 	}
 	f.rows += rec.NumRows()
 	f.buffered = f.measure()
@@ -226,6 +229,27 @@ func (f *parquetFile) Size() int64 { return f.w.TotalBytesWritten() + f.buffered
 // Rows is the number of rows written.
 func (f *parquetFile) Rows() int64 { return f.rows }
 
+// NaNCounts is the number of NaN values in each float column, by Iceberg field ID, zeros included;
+// nil when the schema has no field IDs. The footer has no NaN count and its min/max leave NaN out,
+// so the table's metadata needs these to know that the min/max don't cover every row.
+func (f *parquetFile) NaNCounts() map[int32]int64 {
+	var counts map[int32]int64
+	for i, field := range f.schema.Fields() {
+		if t := field.Type.ID(); t != arrow.FLOAT32 && t != arrow.FLOAT64 {
+			continue
+		}
+		id, err := fieldID(field) // createFile already refused a bad ID
+		if err != nil || id < 0 {
+			continue
+		}
+		if counts == nil {
+			counts = map[int32]int64{}
+		}
+		counts[id] = f.nans[i]
+	}
+	return counts
+}
+
 // Close closes the open row group, writes the footer and closes the output. It returns the file's
 // size. On error, or when ctx is done, the output is aborted.
 func (f *parquetFile) Close(ctx context.Context) (int64, error) {
@@ -254,6 +278,27 @@ func (f *parquetFile) Close(ctx context.Context) (int64, error) {
 func (f *parquetFile) Abort(ctx context.Context) {
 	f.rg, f.buffered = nil, 0
 	f.out.Abort(ctx)
+}
+
+// countNaNs counts the NaN values of a float column, 0 for any other type. The slot of a null can
+// hold any bits, so nulls are skipped.
+func countNaNs(arr arrow.Array) int64 {
+	var n int64
+	switch a := arr.(type) {
+	case *array.Float32:
+		for i, v := range a.Float32Values() {
+			if math.IsNaN(float64(v)) && a.IsValid(i) {
+				n++
+			}
+		}
+	case *array.Float64:
+		for i, v := range a.Float64Values() {
+			if math.IsNaN(v) && a.IsValid(i) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // defLevels fills dst with the definition levels of a flat optional column: 1 for a value, 0 for

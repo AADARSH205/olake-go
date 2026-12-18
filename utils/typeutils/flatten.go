@@ -77,7 +77,7 @@ func FlattenValue(value any) (any, error) {
 	switch v := value.(type) {
 	// json.Number is included because the Kafka driver decodes numbers with UseNumber()
 	case bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64,
-		string, time.Time, json.Number, Decimal:
+		string, time.Time, json.Number, Decimal, Date, DateTime:
 		return v, nil
 	case []byte:
 		if !utils.IsBinarySupported() {

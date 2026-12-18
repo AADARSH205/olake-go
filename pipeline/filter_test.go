@@ -378,6 +378,8 @@ func TestFilterScalarTypes(t *testing.T) {
 		{"text into int", arrow.PrimitiveTypes.Int32, "7", arrow.PrimitiveTypes.Int32, false},
 		{"null value", arrow.PrimitiveTypes.Int64, nil, arrow.PrimitiveTypes.Int64, true},
 		{"time in a zoned column", &arrow.TimestampType{Unit: arrow.Microsecond, TimeZone: "UTC"}, "2024-01-01", &arrow.TimestampType{Unit: arrow.Microsecond, TimeZone: "UTC"}, false},
+		{"day in a date column", arrow.FixedWidthTypes.Date32, "2024-03-10", arrow.FixedWidthTypes.Date32, false},
+		{"wall clock in a column without zone", &arrow.TimestampType{Unit: arrow.Microsecond}, "2024-03-10 10:00:00", &arrow.TimestampType{Unit: arrow.Microsecond}, false},
 		{"decimal that fits", &arrow.Decimal128Type{Precision: 10, Scale: 2}, "1.5", &arrow.Decimal128Type{Precision: 10, Scale: 2}, false},
 		{"decimal with more digits", &arrow.Decimal128Type{Precision: 10, Scale: 2}, "1.505", &arrow.Decimal256Type{Precision: 4, Scale: 3}, false},
 		{"bytes of the fixed width", &arrow.FixedSizeBinaryType{ByteWidth: 2}, "abcd", &arrow.FixedSizeBinaryType{ByteWidth: 2}, false},
@@ -393,4 +395,43 @@ func TestFilterScalarTypes(t *testing.T) {
 	}
 	_, err := filterScalar(arrow.PrimitiveTypes.Int64, "x")
 	require.Error(t, err)
+}
+
+// TestFilterDateColumns filters a date and a date-time column without zone on the values a source
+// sends for them.
+func TestFilterDateColumns(t *testing.T) {
+	day := func(d int) typeutils.Date { return typeutils.NewDate(time.Date(2024, 3, d, 0, 0, 0, 0, time.UTC)) }
+	cases := []struct {
+		name string
+		col  types.DataType
+		cond types.FilterCondition
+		rows []types.RawRecord
+		want []string
+	}{
+		{
+			name: "date", col: types.Date,
+			cond: types.FilterCondition{Column: "v", Operator: ">=", Value: "2024-03-10"},
+			rows: []types.RawRecord{row(0, "c", map[string]any{"v": day(9)}), row(1, "c", map[string]any{"v": day(10)}),
+				row(2, "c", map[string]any{"v": day(11)})},
+			want: []string{"1", "2"},
+		},
+		{
+			name: "timestamp without zone", col: types.DateTime,
+			cond: types.FilterCondition{Column: "v", Operator: "=", Value: "2024-03-10 10:00:00"},
+			rows: []types.RawRecord{
+				row(0, "c", map[string]any{"v": typeutils.NewDateTime(time.Date(2024, 3, 10, 9, 59, 59, 0, time.UTC))}),
+				row(1, "c", map[string]any{"v": typeutils.NewDateTime(time.Date(2024, 3, 10, 10, 0, 0, 0, time.UTC))}),
+			},
+			want: []string{"1"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := testStream("dates", map[string]types.DataType{"v": c.col}, withFilter("AND", c.cond))
+			got, filtered, err := v2Filter(t, s, c.rows, false)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+			assert.Equal(t, int64(len(c.rows)-len(c.want)), filtered)
+		})
+	}
 }

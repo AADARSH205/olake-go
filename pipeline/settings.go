@@ -24,7 +24,7 @@ func tableSettings(s types.StreamInterface) (destination.TableSettings, error) {
 	}
 	settings := destination.TableSettings{
 		Ref:                     tableRef(s),
-		SourceNames:             sourceNames(s.Schema(), s.ResolveColumnName),
+		ResolveColumn:           s.ResolveColumnName,
 		Raw:                     !s.NormalizationEnabled(),
 		Append:                  s.AppendModeEnabled(),
 		UpdateType:              s.GetUpdateType(),
@@ -132,16 +132,6 @@ func rawSchema(s types.StreamInterface, fields []destination.PartitionField) *ar
 	}
 	out = append(out, arrow.Field{Name: constants.StringifiedData, Type: arrow.BinaryTypes.String, Nullable: true})
 	return arrow.NewSchema(out, nil)
-}
-
-// sourceNames is destination column → source column for every discovered column.
-func sourceNames(schema *types.TypeSchema, resolve func(string) string) map[string]string {
-	cols := discoveredColumns(schema, resolve)
-	names := make(map[string]string, len(cols))
-	for _, c := range cols {
-		names[c.name] = c.source
-	}
-	return names
 }
 
 // partitionFields splits the regex into its {...} blocks without knowing the engine's grammar.

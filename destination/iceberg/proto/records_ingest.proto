@@ -252,6 +252,9 @@ message ArrowPayload {
     string file_path = 2;
     int64 record_count = 3;
     repeated PartitionValue partition_values = 5;
+    // Data files: the NaN values of each float and double column, by field ID, zeros included. The
+    // Parquet footer has no NaN count, and its min/max leave NaN out.
+    map<int32, int64> nan_value_counts = 6;
   }
 
   // UPLOAD_FILE: the next part of a file. Parts come one call at a time, in order, and the server

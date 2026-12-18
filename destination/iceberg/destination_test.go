@@ -32,6 +32,7 @@ import (
 	"github.com/datazip-inc/olake/destination"
 	"github.com/datazip-inc/olake/destination/iceberg/proto"
 	"github.com/datazip-inc/olake/types"
+	"github.com/datazip-inc/olake/utils"
 	"github.com/datazip-inc/olake/utils/errs"
 )
 
@@ -764,15 +765,11 @@ func testSettings(ns, name string, mode types.UpdateType, columns ...arrow.Field
 		{Name: constants.OpType, Type: arrow.BinaryTypes.String, Nullable: true},
 	}
 	fields = append(fields, columns...)
-	names := map[string]string{}
-	for _, f := range fields {
-		names[f.Name] = f.Name
-	}
 	return destination.TableSettings{
-		Ref:         destination.TableRef{Key: ns + "-" + name, DestinationDatabase: ns, SourceNamespace: ns, DestinationTableName: name},
-		Schema:      arrow.NewSchema(fields, nil),
-		SourceNames: names,
-		UpdateType:  mode,
+		Ref:           destination.TableRef{Key: ns + "-" + name, DestinationDatabase: ns, SourceNamespace: ns, DestinationTableName: name},
+		Schema:        arrow.NewSchema(fields, nil),
+		ResolveColumn: utils.Reformat,
+		UpdateType:    mode,
 	}
 }
 

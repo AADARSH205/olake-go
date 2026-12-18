@@ -384,11 +384,6 @@ func testSettings() destination.TableSettings {
 	return destination.TableSettings{
 		Ref:    destination.TableRef{Key: "namespace.table", SourceNamespace: "namespace", DestinationTableName: "table"},
 		Schema: testSchema(),
-		SourceNames: map[string]string{
-			constants.CdcTimestamp: constants.CdcTimestamp, constants.OlakeID: constants.OlakeID,
-			constants.OlakeTimestamp: constants.OlakeTimestamp, constants.OpType: constants.OpType,
-			"id": "id", "name": "name",
-		},
 	}
 }
 

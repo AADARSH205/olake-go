@@ -8,7 +8,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 
 import org.apache.iceberg.Metrics;
-import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,7 +69,7 @@ final class FileUpload {
         if (size != last.getFileSize()) {
             throw new IOException(String.format("Received %d of the %d bytes of %s", size, last.getFileSize(), path));
         }
-        Metrics parsed = DataFileMetrics.parse(last.getFooter(), MetricsConfig.forTable(table));
+        Metrics parsed = DataFileMetrics.parse(last.getFooter(), table);
         if (!moved) {
             move();
         }
