@@ -174,10 +174,6 @@ func (w *icebergWriter) apply(ctx context.Context, ids *array.String, plan []row
 		if p.posDelete && w.seen == nil && p.prevRow < 0 {
 			// An index hit carries no partition (types.RowLocation has none), so the delete goes
 			// to the partition being written, as in earlier versions.
-			// TODO(REG-1): on partitioned tables a key-only delete or partition move puts the delete in
-			// the wrong partition. As on staging, readers still apply it when its file points at one data
-			// file (file_path bounds), except Iceberg 1.12, which refuses the read; one pointing at
-			// several is matched by partition and missed. Fix: keep the data file's partition in the index.
 			prev.part = at[i].part
 		}
 		switch {

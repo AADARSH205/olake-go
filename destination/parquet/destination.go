@@ -51,9 +51,8 @@ func newDestination(cfg any) (destination.Destination, error) {
 			return nil, fmt.Errorf("failed to create object store: %w", err)
 		}
 		d.store = store
-		// TODO(streaming-upload PR): recheck temp disk. Finished files stay here until commit, so a
-		// sync needs about max_threads x file size (staging ~12 MB vs v2 ~172 MB for 3M rows, 16
-		// threads). Upload files as they close, or honor local_path with a fallback to TempDir.
+		// TODO: finished files stay here until commit, so a sync needs temp disk for one file per
+		// thread. Upload files as they close, or honor local_path with a fallback to TempDir.
 		d.tempRoot = os.TempDir()
 	}
 	return d, nil
