@@ -57,14 +57,17 @@ func (m *MySQL) ChunkIterator(ctx context.Context, stream types.StreamInterface,
 	if err != nil {
 		return err
 	}
-	plan := m.chunkPlanForRead(stream)
+	plan, err := m.chunkPlanForRead(ctx, stream)
+	if err != nil {
+		return err
+	}
 	// Begin transaction with repeatable read isolation
 	return jdbc.WithIsolation(ctx, m.client, true, func(tx *sql.Tx) error {
 		logger.Debugf("Starting backfill from %v to %v with filter: %s, args: %v", chunk.Min, chunk.Max, filter, args)
 		// Build query for the chunk, on the columns its boundaries were cut on
 		stmt := ""
 		if len(plan.Columns) > 0 {
-			stmt = jdbc.MysqlChunkScanQuery(stream, plan.Columns, chunk, filter, plan.ForcePrimary)
+			stmt = jdbc.MysqlChunkScanQuery(stream, plan.Columns, chunk, filter, plan.Index)
 		} else {
 			stmt = jdbc.MysqlLimitOffsetScanQuery(stream, chunk, filter)
 		}
@@ -125,7 +128,7 @@ func (m *MySQL) GetOrSplitChunks(ctx context.Context, pool *destination.WriterPo
 		maxVal any // table max PK
 	)
 
-	plan, err := m.newChunkPlan(ctx, stream)
+	plan, err := m.planChunks(ctx, stream, chunkKey(stream))
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +136,7 @@ func (m *MySQL) GetOrSplitChunks(ctx context.Context, pool *destination.WriterPo
 	pkColumns := plan.Columns
 
 	if len(pkColumns) > 0 {
-		minVal, maxVal, err = m.getTableExtremes(ctx, stream, pkColumns, plan.ForcePrimary)
+		minVal, maxVal, err = m.getTableExtremes(ctx, stream, pkColumns, plan.Index)
 		if err != nil {
 			return nil, fmt.Errorf("stream %s: Failed to get table extremes: %w", stream.ID(), err)
 		}
@@ -173,7 +176,7 @@ func (m *MySQL) GetOrSplitChunks(ctx context.Context, pool *destination.WriterPo
 		return chunks, nil
 	case stringChunkBounds != nil:
 		logger.Debugf("Using splitEvenlyForString Method for stream %s", stream.ID())
-		chunks, err := m.splitEvenlyForString(ctx, stream, stringChunkBounds, pkColumns[0], columnCollationType, approxTableSize)
+		chunks, err := m.splitEvenlyForString(ctx, stream, stringChunkBounds, plan, columnCollationType, approxTableSize)
 		if err != nil {
 			logger.Warnf("failed to generate string chunks for stream %s: %s, falling back to splitViaPrimaryKey method", stream.ID(), err)
 			return m.splitViaPrimaryKey(ctx, stream, minVal, maxVal, plan, chunkSize)
@@ -234,9 +237,8 @@ func (m *MySQL) splitViaPrimaryKey(ctx context.Context, stream types.StreamInter
 		logger.Infof("Stream %s extremes - min: %v, max: %v", stream.ID(), utils.ConvertToString(minVal), utils.ConvertToString(maxVal))
 
 		// Generate chunks based on range
-		query := jdbc.NextChunkEndQuery(stream, pkColumns, chunkSize, plan.ForcePrimary)
+		query := jdbc.NextChunkEndQuery(stream, pkColumns, chunkSize, plan.Index)
 		currentVal := minVal
-		checked := false
 		for {
 			// Split the current value into parts
 			columns := strings.Split(utils.ConvertToString(currentVal), ",")
@@ -247,14 +249,6 @@ func (m *MySQL) splitViaPrimaryKey(ctx context.Context, stream types.StreamInter
 				// For each column combination in the WHERE clause, we need to add the necessary parts
 				for partIndex := 0; partIndex <= columnIndex && partIndex < len(columns); partIndex++ {
 					args = append(args, columns[partIndex])
-				}
-			}
-
-			// Check the first boundary's plan before running it: a sort here spills the rest of the table to tmpdir.
-			if !checked {
-				checked = true
-				if err := checkChunkPlan(ctx, tx, stream, plan, query, args); err != nil {
-					return err
 				}
 			}
 
@@ -353,7 +347,7 @@ Generated boundaries after refining boundaries using collation-aware DB queries:
 Chunks:
 (-inf, "aa"), ["aa","ai"), ["ai","ar"), ["ar","az"), ["az", +inf)
 */
-func (m *MySQL) splitEvenlyForString(ctx context.Context, stream types.StreamInterface, bounds *StringChunkBounds, pkColumn, columnCollationType string, approxTableSize int64) (*types.Set[types.Chunk], error) {
+func (m *MySQL) splitEvenlyForString(ctx context.Context, stream types.StreamInterface, bounds *StringChunkBounds, plan chunkPlan, columnCollationType string, approxTableSize int64) (*types.Set[types.Chunk], error) {
 	expectedChunks := int64(math.Ceil(float64(approxTableSize) / float64(constants.EffectiveParquetSize)))
 	expectedChunks = utils.Ternary(expectedChunks <= 0, int64(1), expectedChunks).(int64)
 	// Calculate a ceil-divided step across the encoded string-key range.
@@ -386,7 +380,7 @@ func (m *MySQL) splitEvenlyForString(ctx context.Context, stream types.StreamInt
 		rangeSlice = append(rangeSlice, bounds.MaxPadded)
 
 		// Align boundaries with actual DB values using MySQL collation ordering
-		query, args := jdbc.MySQLDistinctAlignedPKValuesWithCollationQuery(stream, pkColumn, rangeSlice, columnCollationType, bounds.MinPadded, bounds.MaxPadded)
+		query, args := jdbc.MySQLDistinctAlignedPKValuesWithCollationQuery(stream, plan.Index, plan.Columns[0], rangeSlice, columnCollationType, bounds.MinPadded, bounds.MaxPadded)
 		rows, err := m.client.QueryContext(ctx, query, args...)
 		if err != nil {
 			boundaryQueryErr = fmt.Errorf("distinct boundary query failed for stream %s: %w", stream.ID(), err)
@@ -445,8 +439,8 @@ func (m *MySQL) splitEvenlyForString(ctx context.Context, stream types.StreamInt
 	return chunks, nil
 }
 
-func (m *MySQL) getTableExtremes(ctx context.Context, stream types.StreamInterface, pkColumns []string, forcePrimary bool) (minVal, maxVal any, err error) {
-	query := jdbc.MinMaxQueryMySQL(stream, pkColumns, forcePrimary)
+func (m *MySQL) getTableExtremes(ctx context.Context, stream types.StreamInterface, pkColumns []string, index string) (minVal, maxVal any, err error) {
+	query := jdbc.MinMaxQueryMySQL(stream, pkColumns, index)
 	err = m.client.QueryRowContext(ctx, query).Scan(&minVal, &maxVal)
 	return minVal, maxVal, err
 }

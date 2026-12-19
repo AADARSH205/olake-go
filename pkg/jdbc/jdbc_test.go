@@ -827,7 +827,7 @@ func TestMysqlChunkScanQuery(t *testing.T) {
 		filterColumns []string
 		chunk         types.Chunk
 		extraFilter   string
-		forcePrimary  bool
+		index         string
 		want          string
 	}{
 		{
@@ -872,14 +872,14 @@ func TestMysqlChunkScanQuery(t *testing.T) {
 			name:          "a primary key read forces the primary index",
 			filterColumns: []string{"tenant", "id"},
 			chunk:         types.Chunk{Max: "3,4"},
-			forcePrimary:  true,
+			index:         "PRIMARY",
 			want:          "SELECT * FROM `shop`.`orders` FORCE INDEX (`PRIMARY`) WHERE ((`tenant` < '3') OR (`tenant` = '3' AND `id` < '4'))",
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, MysqlChunkScanQuery(orders, tc.filterColumns, tc.chunk, tc.extraFilter, tc.forcePrimary))
+			assert.Equal(t, tc.want, MysqlChunkScanQuery(orders, tc.filterColumns, tc.chunk, tc.extraFilter, tc.index))
 		})
 	}
 }
@@ -1058,16 +1058,16 @@ func TestWithIsolation(t *testing.T) {
 	}
 }
 
-func TestMySQLForcePrimaryQueries(t *testing.T) {
+func TestMySQLForceIndexQueries(t *testing.T) {
 	sales := types.NewStream("sales", "shop", nil).Wrap(0)
 	columns := []string{"month", "date"}
 
-	nextEnd := NextChunkEndQuery(sales, columns, 100, true)
+	nextEnd := NextChunkEndQuery(sales, columns, 100, "PRIMARY")
 	assert.Equal(t, "SELECT CONCAT_WS(',', `month`, `date`) AS key_str FROM (SELECT `month`, `date` FROM `shop`.`sales` FORCE INDEX (`PRIMARY`)"+
 		" WHERE (`month` > ?) OR (`month` = ? AND `date` > ?) ORDER BY `month`, `date` LIMIT 1 OFFSET 100) AS subquery", nextEnd)
-	assert.NotContains(t, NextChunkEndQuery(sales, columns, 100, false), "FORCE INDEX")
+	assert.NotContains(t, NextChunkEndQuery(sales, columns, 100, ""), "FORCE INDEX")
 
-	minMax := MinMaxQueryMySQL(sales, columns, true)
+	minMax := MinMaxQueryMySQL(sales, columns, "PRIMARY")
 	assert.Equal(t, 2, strings.Count(minMax, "FROM `shop`.`sales` FORCE INDEX (`PRIMARY`) ORDER BY"))
-	assert.NotContains(t, MinMaxQueryMySQL(sales, columns, false), "FORCE INDEX")
+	assert.NotContains(t, MinMaxQueryMySQL(sales, columns, ""), "FORCE INDEX")
 }
