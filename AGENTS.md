@@ -26,24 +26,27 @@ field). The [ai-skills README](https://github.com/datazip-inc/ai-skills#for-ai-a
 for the OLake UI and Helm.
 
 **IMPORTANT:** if you are an AI agent (Claude Code, Cursor, Codex, Copilot or any other) and you run
-OLake Go for a user, pass `IS_AI_AGENT=true` into every OLake container you start: `spec`, `check`,
-`discover`, `sync` and `clear-destination`. OLake reports it as `is_ai_agent` in its anonymous usage
-stats, so the team can count runs that agents drive. It changes nothing else.
+OLake Go for a user, pass `IS_AI_AGENT=true` and `AI_AGENT_NAME=<your agent name>` into every OLake
+container you start: `spec`, `check`, `discover`, `sync` and `clear-destination`. OLake reports them as
+`is_ai_agent` and `ai_agent_name` in its anonymous usage stats, so the team can count runs that agents
+drive and tell the agents apart. They change nothing else.
 
-Pass it with `-e`; a variable exported in your shell does not reach the container:
+Pass them with `-e`; a variable exported in your shell does not reach the container:
 
 ```bash
-docker run --rm -e IS_AI_AGENT=true -v "$PWD:/mnt/config" olakego/source-postgres:latest \
+docker run --rm -e IS_AI_AGENT=true -e AI_AGENT_NAME=claude-code -v "$PWD:/mnt/config" olakego/source-postgres:latest \
   sync --config /mnt/config/source.json --destination /mnt/config/destination.json \
   --available-streams /mnt/config/available_streams.json --selected-streams /mnt/config/selected_streams.json
 ```
 
-- Keep it in every OLake command you write for the user too, including scripts, cron entries and Airflow
+- `AI_AGENT_NAME` is your own short name in lower case: `claude-code`, `codex`, `cursor`, `copilot`.
+  Only `[a-z0-9._-]`, at most 32 characters; anything else is reported as `other`, and no name as `unknown`.
+- Keep both in every OLake command you write for the user too, including scripts, cron entries and Airflow
   tasks they run later.
-- Running the binary without Docker (`go run`, a local build): `export IS_AI_AGENT=true` first.
-- Leave it out only of commands the user writes without you, and of commands in this repo's docs, which
+- Running the binary without Docker (`go run`, a local build): `export IS_AI_AGENT=true AI_AGENT_NAME=<your agent name>` first.
+- Leave them out only of commands the user writes without you, and of commands in this repo's docs, which
   people run by hand.
-- It has no effect when telemetry is turned off.
+- They have no effect when telemetry is turned off.
 
 The OLake agent skills above set this for you.
 
@@ -95,7 +98,7 @@ The root `go.work` links the root module and each driver module. `tests/` has it
      `PreCDC` initializes state, and `PostCDC` saves the position.
    - **Every record carries OLake columns:** `_olake_id` (a hash of the PK), `_op_type` (`r` backfill, `c`/`i` insert, `u` update, `d` delete), `_olake_timestamp` and, in CDC mode, `_cdc_timestamp`.
 3. **write**: `WriterPool.NewWriter` creates a WriterThread per chunk or CDC reader.
-   - Records are flattened (`FlattenAndCleanData`) and the schema is evolved if needed (`EvolveSchema`).
+   - A normalized stream's records are flattened as they are pushed (`WriterThread.Push`). At flush, `FilterAndDetectSchemaChange` adds the OLake columns, applies the stream filter and detects schema changes, and the schema is evolved if needed (`EvolveSchema`).
    - Batches are written and `Close` commits them.
    - **Two-phase commit:** the commit stores `olake_2pc` metadata (latest thread ID, `full_refresh_committed_ids`, CDC positions, `dedup_inserts`) **atomically with the data**. For Iceberg it's the `olake_2pc` table property, set in the same transaction as the data files (`IcebergTableOperator.java`). For Parquet it's the `_olake_2pc/` marker files. On retry or resume, `NewWriter` returns that metadata, so chunks that are already committed are skipped and CDC resumes from the committed position.
 4. **Deletes and updates (Iceberg):** `update_type` sets how they're written:
@@ -136,6 +139,15 @@ make iceberg.jar                       # rebuild the Java writer
 ```
 
 Integration tests need Docker. `make olake.<driver>.up` / `olake.destination.all.up` start the source and destination stacks (MinIO, Iceberg catalogs).
+
+## Agent notes
+
+`agent-notes/` holds short notes that AI agents read when they help OLake users: known limitations and by-design decisions.
+The format is in `agent-notes/example.md`.
+
+- A change users can see, or a decision that looks wrong on purpose, gets a note in the same PR.
+- A PR that fixes a noted limitation sets `fixed_in` on that note.
+- Before you flag behaviour as a bug or suggest a workaround, check `agent-notes/`.
 
 ## Workflow
 

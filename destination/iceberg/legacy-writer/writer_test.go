@@ -5,6 +5,7 @@ import (
 	"maps"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/datazip-inc/olake/constants"
 	"github.com/datazip-inc/olake/destination"
@@ -33,6 +34,8 @@ func TestToProtoFieldValue(t *testing.T) {
 		value   any
 		want    any
 		wantErr bool
+		// reusesValue checks that the string reaches the proto without a copy
+		reusesValue bool
 	}{
 		{
 			name:    "boolean",
@@ -173,6 +176,19 @@ func TestToProtoFieldValue(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:        "unicode text with a NUL byte is reused as is",
+			iceType:     "string",
+			value:       "héllo 世界\x00🙂",
+			want:        &proto.IcebergPayload_IceRecord_FieldValue_StringValue{StringValue: "héllo 世界\x00🙂"},
+			reusesValue: true,
+		},
+		{
+			name:    "text into a fixed column travels as its bytes",
+			iceType: "fixed[3]",
+			value:   "abc",
+			want:    &proto.IcebergPayload_IceRecord_FieldValue_BytesValue{BytesValue: []byte("abc")},
+		},
+		{
 			name:    "bytes that are not utf-8",
 			iceType: "string",
 			value:   raw,
@@ -219,6 +235,9 @@ func TestToProtoFieldValue(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, fv.GetValue())
+			if tc.reusesValue {
+				assert.Same(t, unsafe.StringData(tc.value.(string)), unsafe.StringData(fv.GetStringValue()))
+			}
 		})
 	}
 }
