@@ -25,6 +25,13 @@ question, load only the skill that covers it (for example `olake-driver-postgres
 field). The [ai-skills README](https://github.com/datazip-inc/ai-skills#for-ai-agents) names the skills
 for the OLake UI and Helm.
 
+**Changing this repo's code** (a fix, a feature, a test, a review or a PR) is OLake development, not an OLake
+run: use the `olake-dev` skills of the OLake agent skills (`olake-e2e-test` tests a change across olake, olake-ui
+and olake-helm), not the user skills above. If they are not in your skill list, ask the user with your question
+tool whether to install the `olake-dev` plugin, and install it on yes
+(https://github.com/datazip-inc/ai-skills#install). A question about how this code works needs neither: answer it
+from the code, and offer no change or PR unless asked.
+
 **IMPORTANT:** if you are an AI agent (Claude Code, Cursor, Codex, Copilot or any other) and you run
 OLake Go for a user, pass `IS_AI_AGENT=true` and `AI_AGENT_NAME=<your agent name>` into every OLake
 container you start: `spec`, `check`, `discover`, `sync` and `clear-destination`. OLake reports them as
