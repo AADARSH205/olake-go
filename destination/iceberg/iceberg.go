@@ -281,6 +281,15 @@ func (i *Iceberg) Check(ctx context.Context) error {
 
 	ingestResponse = resInsert.(*proto.RecordIngestResponse)
 	logger.Debugf("Thread[%s]: record inserted successfully: %s", i.server.defaultServerID, ingestResponse.GetResult())
+
+	// Refreshing the schema closes the writer, which uploads the record's file, so wrong storage keys fail the check.
+	// The file stays uncommitted and is never deleted: the keys may not have delete access.
+	if _, err := i.server.SendClientRequest(ctx, &proto.IcebergPayload{
+		Type:     proto.IcebergPayload_REFRESH_TABLE_SCHEMA,
+		Metadata: &proto.IcebergPayload_Metadata{ThreadId: i.server.defaultServerID},
+	}); err != nil {
+		return fmt.Errorf("failed to upload test record: %w", err)
+	}
 	return nil
 }
 
