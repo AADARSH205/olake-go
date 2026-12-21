@@ -888,8 +888,8 @@ func TestIcebergCheck(t *testing.T) {
 			require.NoError(t, err)
 			table.Namespace += "_test_olake"
 			table.Name = table.Namespace
-			// Check uploads its record's file, so wrong storage keys fail it.
-			require.Len(t, table.StoredData(t), 1)
+			// Check deletes its test file and never uploads its record, so it leaves nothing in storage.
+			require.Empty(t, table.StoredData(t))
 			// Check leaves its record uncommitted, where no reader sees it.
 			_, err = server.SendClientRequest(t.Context(), &proto.IcebergPayload{
 				Type:     proto.IcebergPayload_COMMIT,
