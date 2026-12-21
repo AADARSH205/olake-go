@@ -44,7 +44,7 @@ import (
 //     suite, as the format does not change protocol/sync.go, apart from the Avro t6 table, the one bad bytes value).
 //
 // The suite runs Iceberg on the arrow writer only: the legacy writer gets the records after the filter, which runs
-// before the writer is chosen (destination/iceberg/iceberg.go:422).
+// before the writer is chosen (destination/iceberg/iceberg.go:413).
 //
 // The Avro suite also holds an Avro bytes field: goavro decodes bytes to
 // []byte, which the catalog types as binary, so a filter value on it is hex, a value that is not hex skips the

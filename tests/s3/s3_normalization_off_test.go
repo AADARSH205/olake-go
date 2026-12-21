@@ -16,8 +16,8 @@ import (
 // The S3 normalization off suite syncs two tables per source format variant with normalization off, one partitioned
 // and one not, through the common sync (full load and incremental, on both Iceberg writers and on Parquet). Off, the
 // writer keeps each row as JSON in one "data" column beside the olake columns, and Iceberg keeps the partition
-// columns as columns too (destination/iceberg/iceberg.go:85 and :382 to :402); the Parquet writer names the folders
-// from the row itself (destination/parquet/parquet.go:725).
+// columns as columns too (destination/iceberg/iceberg.go:85 and :373 to :393); the Parquet writer names the folders
+// from the row itself (destination/parquet/parquet.go:713).
 //
 // The suite's files are the standard files with one more field, Status, whose name has a capital letter: the Parquet
 // regex partitions on it, so the writer reads the row by its source name, not the reformatted "status". The catalog
@@ -25,8 +25,8 @@ import (
 // partition column the catalog lacks is refused. Every third row also holds NULL in the table's null column.
 //
 // The Iceberg regex partitions on a string column, a column that is not a string and is NULL on every third row, a
-// timestamp and now() (skipped when the partition columns are copied, iceberg.go:397). On JSON the string column is
-// optional_col, which every third record lacks, so the copy finds no value for it (iceberg.go:400).
+// timestamp and now() (skipped when the partition columns are copied, iceberg.go:388). On JSON the string column is
+// optional_col, which every third record lacks, so the copy finds no value for it (iceberg.go:391).
 
 // s3StatusColumn is the field the suite adds to every row of its files.
 const s3StatusColumn = "Status"
