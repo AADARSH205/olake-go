@@ -508,6 +508,20 @@ func MySQLColumnStatsQuery() string {
 	`
 }
 
+// MySQLIndexColumnsQuery lists the columns of each index the optimizer may use, in index order: PRIMARY
+// first, then unique indexes, then the rest. A part that is an expression has an empty column name. Each part
+// also says whether it indexes only a prefix of the column and its direction (A or D; servers that ignore DESC
+// report A).
+func MySQLIndexColumnsQuery() string {
+	return `
+		SELECT INDEX_NAME, COALESCE(COLUMN_NAME, ''), SUB_PART IS NOT NULL, COALESCE(COLLATION, 'A')
+		FROM INFORMATION_SCHEMA.STATISTICS
+		WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_TYPE = 'BTREE'
+			/*!80000 AND IS_VISIBLE = 'YES' */ /*M!100600 AND IGNORED = 'NO' */
+		ORDER BY INDEX_NAME <> 'PRIMARY', NON_UNIQUE, INDEX_NAME, SEQ_IN_INDEX
+	`
+}
+
 func MySQLDistinctAlignedPKValuesWithCollationQuery(stream types.StreamInterface, pkColumn string, bounds []string, columnCollationType string, minValPadded string, maxValPadded string) (string, []any) {
 	quotedCol := QuoteIdentifier(pkColumn, constants.MySQL)
 	quotedTable := QuoteTable(stream.Namespace(), stream.Name(), constants.MySQL)
