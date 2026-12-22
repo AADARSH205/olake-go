@@ -734,6 +734,14 @@ const IcebergUISchema = `{
         "Horizon"
       ]
     },
+    "write_properties": {
+      "ui:docLink": "https://olake.io/docs/writers/iceberg/write-properties"
+    },
+    "ui:advanced": {
+      "title": "Advanced settings",
+      "description": "Iceberg write properties, including the Parquet page and row group limits. The defaults suit most tables.",
+      "fields": ["write_properties"]
+    },
     "ui:options": {
       "label": false
     }

@@ -241,7 +241,7 @@ public class IcebergUtil {
   }
 
   /** Writer config for a table: destination write defaults, overridden by the table's own properties. */
-  static Map<String, String> writerConfig(Map<String, String> tableProperties) {
+  public static Map<String, String> writerConfig(Map<String, String> tableProperties) {
     Map<String, String> config = new HashMap<>(WRITE_DEFAULTS);
     config.putAll(tableProperties);
     config.put("write.metadata.metrics.column.file_path", "full");
