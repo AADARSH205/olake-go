@@ -609,6 +609,19 @@ func TestConvertValueErrorIsWriteFailure(t *testing.T) {
 	require.NoError(t, th.Close(context.Background(), nil))
 }
 
+func TestAppendValueToBuilderDocumentAsEarlierVersions(t *testing.T) {
+	type namedMap map[string]any // a named map type, as a driver can decode a document into
+	doc := map[string]any{"tenant": 1, "nr": 2}
+	b := array.NewStringBuilder(memory.NewGoAllocator())
+	defer b.Release()
+	require.NoError(t, appendValueToBuilder(b, namedMap(doc))) // full load
+	require.NoError(t, appendValueToBuilder(b, doc))           // change stream
+	texts := b.NewStringArray()
+	defer texts.Release()
+	assert.Equal(t, "map[nr:2 tenant:1]", texts.Value(0))
+	assert.Equal(t, texts.Value(0), texts.Value(1))
+}
+
 func TestConvertNaNDecimalIsNull(t *testing.T) {
 	mem := memory.NewCheckedAllocator(memory.NewGoAllocator())
 	defer mem.AssertSize(t, 0)
