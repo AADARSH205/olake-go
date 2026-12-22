@@ -8,10 +8,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.apache.iceberg.BaseTable;
+import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.MetricsConfig;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.parquet.ParquetUtil;
 import org.apache.parquet.column.statistics.Statistics;
 import org.apache.parquet.format.converter.ParquetMetadataConverter;
@@ -53,8 +56,26 @@ public final class DataFileMetrics {
         .readParquetMetadata(footer.newInput(), ParquetMetadataConverter.NO_FILTER);
     MetricsConfig config = isPositionDelete(meta)
         ? MetricsConfig.forPositionDelete(table)
-        : MetricsConfig.forTable(table);
+        : everyColumn(table);
     return fromFooter(meta, config, Map.of());
+  }
+
+  /**
+   * Iceberg's config for the table, for every column. By default Iceberg keeps metrics for the first
+   * 100 columns only, so a filter on a later one opens every file. A limit set on the table is kept.
+   */
+  private static MetricsConfig everyColumn(Table table) {
+    if (table.properties().containsKey(TableProperties.METRICS_MAX_INFERRED_COLUMN_DEFAULTS)) {
+      return MetricsConfig.forTable(table);
+    }
+    Map<String, String> properties = new HashMap<>(table.properties());
+    properties.put(TableProperties.METRICS_MAX_INFERRED_COLUMN_DEFAULTS, String.valueOf(Integer.MAX_VALUE));
+    return MetricsConfig.forTable(new BaseTable(((HasTableOperations) table).operations(), table.name()) {
+      @Override
+      public Map<String, String> properties() {
+        return properties;
+      }
+    });
   }
 
   static Metrics fromFooter(ParquetMetadata footer, MetricsConfig config, Map<Integer, Long> nanCounts) {
