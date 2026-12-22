@@ -30,7 +30,7 @@ const openTablesAtOnce = 8
 // Limits are fixed: no CPU or memory budget, as today.
 type Limits struct {
 	BatchRecords int   // rows per batch: the --destination-buffer-size flag, 10,000 by default
-	BatchBytes   int64 // constants.MaxDestinationBatchBytes: 1 GB of source bytes
+	BatchBytes   int64 // constants.MaxDestinationBatchBytes: 256 MB of source bytes
 }
 
 // streamOutput is where one stream's rows go and how they get there. Built once per stream in
