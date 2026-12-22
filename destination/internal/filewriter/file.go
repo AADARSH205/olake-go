@@ -73,6 +73,13 @@ func createFile(out Output, s *arrow.Schema, props Props) (*parquetFile, error) 
 			opts = append(opts, parquet.WithDictionaryCostFallbackFor(sc.Column(i).Path(), true))
 		}
 	}
+	if props.NoFloatStats {
+		for i, field := range s.Fields() {
+			if arrow.IsFloating(field.Type.ID()) {
+				opts = append(opts, parquet.WithStatsFor(sc.Column(i).Path(), false))
+			}
+		}
+	}
 	kv, err := keyValue(props, s)
 	if err != nil {
 		return nil, err

@@ -22,6 +22,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/compress"
+	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 
 	"github.com/datazip-inc/olake/destination"
@@ -771,6 +772,74 @@ func TestTimestampValues(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A min/max leaves NaN out, so a reader that sorts NaN above every number would skip matching rows: a
+// plain Parquet file has none for float columns, in the footer or the page index.
+func TestParquetFloatsHaveNoMinMax(t *testing.T) {
+	s := arrow.NewSchema([]arrow.Field{
+		{Name: "n", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+		{Name: "f32", Type: arrow.PrimitiveTypes.Float32, Nullable: true},
+		{Name: "f64", Type: arrow.PrimitiveTypes.Float64, Nullable: true},
+	}, nil)
+	const rowCount = 100_000 // several pages per column
+	b := array.NewRecordBuilder(memory.DefaultAllocator, s)
+	defer b.Release()
+	for i := range rowCount {
+		b.Field(0).(*array.Int64Builder).Append(int64(i))
+		switch {
+		case i < rowCount/2: // whole pages of nulls
+			b.Field(1).AppendNull()
+			b.Field(2).AppendNull()
+		case i%2 == 0:
+			b.Field(1).(*array.Float32Builder).Append(float32(math.NaN()))
+			b.Field(2).(*array.Float64Builder).Append(math.NaN())
+		default:
+			b.Field(1).(*array.Float32Builder).Append(float32(i))
+			b.Field(2).(*array.Float64Builder).Append(float64(i))
+		}
+	}
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+	data := writeFile(t, s, ParquetProps(), rec)
+
+	r, err := file.NewParquetReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	index, err := r.GetPageIndexReader().RowGroup(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range s.Fields() {
+		chunk, err := r.MetaData().RowGroup(0).ColumnChunk(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stats, err := chunk.Statistics()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages, err := index.GetColumnIndex(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := f.Name == "n"
+		if got := stats != nil && stats.HasMinMax(); got != want {
+			t.Errorf("%s: min/max in the footer: %v, want %v", f.Name, got, want)
+		}
+		if got := pages != nil; got != want {
+			t.Errorf("%s: min/max in the page index: %v, want %v", f.Name, got, want)
+		}
+	}
+
+	tbl := readTable(t, data)
+	for _, name := range []string{"f32", "f64"} {
+		if col := column(t, tbl, name); col.Len() != rowCount || col.NullN() != rowCount/2 {
+			t.Errorf("%s: read %d rows and %d nulls", name, col.Len(), col.NullN())
+		}
 	}
 }
 
