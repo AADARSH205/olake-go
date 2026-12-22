@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -19,6 +20,7 @@ import java.util.Set;
 
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.DeleteFile;
+import org.apache.iceberg.FileScanTask;
 import org.apache.iceberg.HasTableOperations;
 import org.apache.iceberg.Metrics;
 import org.apache.iceberg.MetricsConfig;
@@ -26,6 +28,8 @@ import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
 import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.data.GenericRecord;
+import org.apache.iceberg.data.Record;
+import org.apache.iceberg.io.CloseableIterable;
 import org.apache.iceberg.io.DeleteSchemaUtil;
 import org.apache.iceberg.io.InputFile;
 import org.apache.iceberg.parquet.ParquetUtil;
@@ -251,6 +255,36 @@ class OlakeRowsIngesterGoWriterTest {
         Table table = goWriter.table();
         DeleteFile committed = table.currentSnapshot().addedDeleteFiles(table.io()).iterator().next();
         assertEquals(data, ContentFileUtil.referencedDataFileLocation(committed));
+    }
+
+    @Test
+    @DisplayName("an equality delete file is planned only for data files whose key range it touches")
+    void equalityDeleteFileCoversItsKeyRange() throws Exception {
+        goWriter.getOrCreateTable(THREAD, EQ, FakeGoWriter.fields("name", "string"));
+        String data = goWriter.uploadNew(THREAD, "data", goWriter.dataFile(goWriter.table(), 3, Map.of("name", "x")));
+        goWriter.arrow(FakeGoWriter.commit(THREAD, "{}", null, file("data", data, 3))); // keys id-0 to id-2
+        commitEqualityDelete("other-1", "other-2");
+        String touching = commitEqualityDelete("id-1", "other-3");
+
+        Table table = goWriter.table();
+        try (CloseableIterable<FileScanTask> tasks = table.newScan().planFiles()) {
+            FileScanTask task = tasks.iterator().next();
+            assertEquals(data, task.file().location());
+            assertEquals(List.of(touching), task.deletes().stream().map(DeleteFile::location).toList());
+        }
+    }
+
+    private String commitEqualityDelete(String... keys) throws Exception {
+        Schema schema = goWriter.table().schema().select("_olake_id");
+        List<Record> rows = new ArrayList<>();
+        for (String key : keys) {
+            GenericRecord row = GenericRecord.create(schema);
+            row.setField("_olake_id", key);
+            rows.add(row);
+        }
+        String path = goWriter.uploadNew(THREAD, "equalityDelete", goWriter.parquet(schema, rows, 4096));
+        goWriter.arrow(FakeGoWriter.commit(THREAD, "{}", null, file("equalityDelete", path, keys.length)));
+        return path;
     }
 
     @Test

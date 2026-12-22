@@ -114,7 +114,8 @@ public class OlakeArrowIngester extends ArrowIngestServiceGrpc.ArrowIngestServic
                             case FILE_TYPE_EQUALITY_DELETE -> {
                                 NestedField olakeIdField = session.icebergTable.schema().findField("_olake_id");
                                 session.op.registerEqDeleteFiles(threadId, session.icebergTable, filePath, upload.size(),
-                                        olakeIdField.fieldId(), recordCount, fileMeta.getPartitionValuesList());
+                                        olakeIdField.fieldId(), upload.metrics(), recordCount,
+                                        fileMeta.getPartitionValuesList());
                                 eqDeleteFileCount++;
                             }
                             case FILE_TYPE_POSITIONAL_DELETE -> {

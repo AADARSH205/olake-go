@@ -600,14 +600,16 @@ public class IcebergTableOperator {
           }
      }
 
+     /** metrics: with the key's bounds, so readers skip the file for data files that hold none of its keys. */
      public void registerEqDeleteFiles(String threadId, Table table, String filePath, long fileSize, int equalityFieldId,
-               long recordCount, List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
+               Metrics metrics, long recordCount, List<ArrowPayload.FileMetadata.PartitionValue> partitionValues) {
           try {
                FileMetadata.Builder deleteFileBuilder = FileMetadata.deleteFileBuilder(table.spec())
                          .ofEqualityDeletes(equalityFieldId)
                          .withPath(filePath)
                          .withFormat(FileFormat.PARQUET)
                          .withFileSizeInBytes(fileSize)
+                         .withMetrics(metrics)
                          .withRecordCount(recordCount);
 
                if (partitionValues != null && !partitionValues.isEmpty()) {
