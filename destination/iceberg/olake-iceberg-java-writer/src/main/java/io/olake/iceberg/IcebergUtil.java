@@ -206,9 +206,14 @@ public class IcebergUtil {
   // Parquet layout limits, set as table properties or destination write properties. 0 or less turns
   // a limit off. See ParquetLayoutAppenderFactory.
 
-  /** Raw bytes per column after which Parquet is made to check page sizes. */
+  /**
+   * Raw bytes per column, since Parquet last checked page sizes, after which it is made to check. 2 MiB
+   * is above what Parquet buffers between its own checks for rows up to about 20 KB (100 rows), so
+   * those keep exactly the pages Parquet gives them; a smaller budget cuts their pages to about 1 MiB,
+   * which compressed 10 KB text rows 7% worse. Pages of larger rows stay under page size + 2 MiB + one value.
+   */
   public static final String PAGE_CHECK_BYTES = "olake.write.parquet.page-check-bytes";
-  public static final long PAGE_CHECK_BYTES_DEFAULT = 512L * 1024L;
+  public static final long PAGE_CHECK_BYTES_DEFAULT = 2L * 1024L * 1024L;
 
   /** Rows of at least this many raw bytes count towards {@link #ROW_GROUP_MAX_LARGE_ROW_BYTES}. */
   public static final String LARGE_ROW_BYTES = "olake.write.parquet.large-row-bytes";
