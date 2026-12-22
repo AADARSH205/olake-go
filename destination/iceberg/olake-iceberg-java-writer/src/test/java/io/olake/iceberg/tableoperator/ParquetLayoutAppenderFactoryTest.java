@@ -210,6 +210,19 @@ class ParquetLayoutAppenderFactoryTest {
   }
 
   @Test
+  @DisplayName("a budget above Parquet's own check interval leaves mid-size rows' pages unchanged")
+  void midSizeRowsKeepParquetPaging() throws Exception {
+    // 8 KB rows: Parquet checks every 100 rows (about 800 KB), so a 2 MiB budget is never reached
+    // between its own checks. Counting from the last forced check only would cut pages short.
+    List<String> values = new ArrayList<>();
+    addRows(values, 6_000, 8 * 1024);
+    long[] with = pageStats(write(table(Map.of(IcebergUtil.PAGE_CHECK_BYTES, String.valueOf(2 * MiB))), values));
+    long[] without = pageStats(write(table(Map.of(IcebergUtil.PAGE_CHECK_BYTES, "0")), values));
+    assertEquals(without[0], with[0], "data pages");
+    assertEquals(without[1], with[1], "largest page");
+  }
+
+  @Test
   @DisplayName("all limits off gives Iceberg's own appender factory")
   void limitsOffUseIcebergFactory() {
     Table table = table(Map.of(IcebergUtil.PAGE_CHECK_BYTES, "0",

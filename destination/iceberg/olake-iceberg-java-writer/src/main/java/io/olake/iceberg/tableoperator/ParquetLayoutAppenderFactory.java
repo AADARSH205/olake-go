@@ -29,9 +29,10 @@ import org.slf4j.LoggerFactory;
  * <p><b>Pages.</b> Parquet measures a page only at scheduled rows, and it schedules the next check
  * from the average row size so far. After many small rows the next check is thousands of rows away,
  * so a run of large values lands in one page of hundreds of MB. This factory counts the raw bytes
- * written to each column since the last forced check; when any column reaches
- * {@code pageCheckBytes}, it makes Parquet check page sizes right after that row. A page then holds
- * at most the page size, plus {@code pageCheckBytes}, plus one value.
+ * written to each column since Parquet last checked page sizes (on its own schedule or forced); when
+ * any column reaches {@code pageCheckBytes}, it makes Parquet check page sizes right after that row.
+ * A page then holds at most the page size, plus {@code pageCheckBytes}, plus one value. Rows that
+ * Parquet's own schedule already sizes well never reach the budget, so their pages are unchanged.
  *
  * <p><b>Row groups.</b> Iceberg ends a row group on mostly compressed bytes, so a column that
  * compresses 50x or more gives row groups of several GiB uncompressed, which some readers cannot
@@ -221,7 +222,7 @@ public class ParquetLayoutAppenderFactory extends GenericAppenderFactory {
     private final boolean checkPages;
     private final boolean endRowGroups;
 
-    // raw bytes written to each top-level column since the last forced page check
+    // raw bytes written to each top-level column since Parquet last checked page sizes
     private long[] columnBytesSinceCheck = new long[0];
     private long uncompressedInGroup = 0L;
     private long largeRowBytesInGroup = 0L;
@@ -245,6 +246,10 @@ public class ParquetLayoutAppenderFactory extends GenericAppenderFactory {
         columnBytesSinceCheck = Arrays.copyOf(columnBytesSinceCheck, columns);
       }
 
+      // Parquet's own schedule: when this changes during delegate.add, Parquet checked page sizes itself.
+      Object store = checkPages ? columnStore() : null;
+      long nextCheck = store != null ? nextSizeCheck(store) : -1L;
+
       // the record matches the table schema unless the schema changed under an open file
       boolean typed = columns == fixedWidths.length;
       long rowBytes = 0L;
@@ -264,13 +269,24 @@ public class ParquetLayoutAppenderFactory extends GenericAppenderFactory {
           forceCheck = true;
         }
       }
-      if (forceCheck) {
+      if (forceCheck && store != null) {
         // Parquet checks page sizes in endRecord(), which delegate.add runs right after writing this row.
-        forcePageCheck();
+        forcePageCheck(store);
         Arrays.fill(columnBytesSinceCheck, 0L);
       }
 
       delegate.add(record);
+
+      if (store != null && !forceCheck) {
+        // Parquet checked page sizes itself after this row (it moved its next check), or Iceberg started a
+        // new row group: count from here, so a forced check never cuts a page that Parquet's own schedule
+        // would have sized. Rows that Parquet sizes well on its own keep exactly the pages they had without
+        // this wrapper.
+        Object after = columnStore();
+        if (after != store || nextSizeCheck(store) != nextCheck) {
+          Arrays.fill(columnBytesSinceCheck, 0L);
+        }
+      }
 
       if (!endRowGroups) {
         return;
@@ -294,13 +310,28 @@ public class ParquetLayoutAppenderFactory extends GenericAppenderFactory {
       }
     }
 
-    private void forcePageCheck() {
+    /** The current row group's ColumnWriteStoreBase, or null before the first row group or for another store type. */
+    private Object columnStore() {
       try {
         Object store = Hooks.WRITE_STORE.get(delegate);
-        if (store != null && Hooks.COLUMN_WRITE_STORE.isInstance(store)) {
-          Hooks.NEXT_SIZE_CHECK.setLong(store, 0L);
-          forcedPageChecks++;
-        }
+        return store != null && Hooks.COLUMN_WRITE_STORE.isInstance(store) ? store : null;
+      } catch (IllegalAccessException e) {
+        throw new RuntimeException("failed to read the parquet column store", e);
+      }
+    }
+
+    private static long nextSizeCheck(Object store) {
+      try {
+        return Hooks.NEXT_SIZE_CHECK.getLong(store);
+      } catch (IllegalAccessException e) {
+        throw new RuntimeException("failed to read the parquet page size check schedule", e);
+      }
+    }
+
+    private void forcePageCheck(Object store) {
+      try {
+        Hooks.NEXT_SIZE_CHECK.setLong(store, 0L);
+        forcedPageChecks++;
       } catch (IllegalAccessException e) {
         throw new RuntimeException("failed to schedule a parquet page size check", e);
       }
