@@ -263,9 +263,6 @@ import (
 // KNOWN BUG: MySQL CDC does not decode gbk, sjis, utf32 and the other charsets mysqlStringDecoders lacks, while the
 // server sends them to the backfill as UTF-8 (drivers/mysql/internal/binlog/filter.go:464).
 //
-// KNOWN BUG: a MySQL BIT column wider than 8 bits arrives as more than one byte and fails the backfill (ReformatInt32,
-// utils/typeutils/reformat.go:441).
-//
 // KNOWN BUG: an Oracle index-organized table fails the backfill. Oracle does not compare its logical rowids with ROWID
 // strings, so the split fails, or the chunk scan does with ORA-01410 (Oracle.ChunkIterator,
 // drivers/oracle/internal/backfill.go:50). TestOracleGetOrSplitChunks expects the failure.

@@ -209,6 +209,9 @@ func (f ChangeFilter) resolveColumns(ctx context.Context, e *replication.RowsEve
 		case tableMap.ColumnType[i] == mysql.MYSQL_TYPE_NEWDECIMAL:
 			// a DECIMAL's meta is its precision<<8 | scale
 			view.types[i] = typeutils.DecimalColumnType(view.types[i], int64(tableMap.ColumnMeta[i]>>8), int64(tableMap.ColumnMeta[i]&0xff))
+		case tableMap.ColumnType[i] == mysql.MYSQL_TYPE_BIT:
+			// a BIT's meta is its whole bytes<<8 | remaining bits
+			view.types[i] = fmt.Sprintf("BIT(%d)", (tableMap.ColumnMeta[i]>>8)*8+tableMap.ColumnMeta[i]&0xff)
 		}
 	}
 

@@ -30,3 +30,14 @@ const fixedTimeSupportStateVersion = 10
 func IsFixedTimeSupported() bool {
 	return constants.LoadedStateVersion >= fixedTimeSupportStateVersion
 }
+
+// exactIntSupportStateVersion is the first state version that rejects a number an int32 column cannot hold, and
+// reads a MySQL BIT column wider than 24 bits as int64.
+// Older state cuts the number off, so an existing job keeps its column types and does not start to fail on upgrade.
+const exactIntSupportStateVersion = 11
+
+// IsExactIntSupported reports whether the loaded state (version 11 on) rejects a number an int32 column cannot hold
+// rather than cutting it off, and reads a MySQL BIT column wider than 24 bits as int64
+func IsExactIntSupported() bool {
+	return constants.LoadedStateVersion >= exactIntSupportStateVersion
+}

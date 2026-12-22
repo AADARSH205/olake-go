@@ -26,6 +26,7 @@ func TestMySQL_StreamChanges(t *testing.T) {
 	testutils.UseStateFile(t)
 	const columnTypes = `CREATE TABLE column_types (id int PRIMARY KEY, tiny tinyint, utiny tinyint unsigned, usmall smallint unsigned,
 		umedium mediumint unsigned, uint int unsigned, ubig bigint unsigned, flag bit(1), flags bit(8),
+		bits9 bit(9), bits32 bit(32), bits64 bit(64),
 		price decimal(10,2) unsigned, exact decimal(38,10), ratio float, score double, code char(5), name varchar(10),
 		latin varchar(10) CHARACTER SET latin1, wide varchar(10) CHARACTER SET utf16, little varchar(10) CHARACTER SET utf16le, note text,
 		padded binary(4), bytes varbinary(4), data blob, level enum('low','high'), tags set('a','b','c'),
@@ -200,7 +201,7 @@ func TestMySQL_StreamChanges(t *testing.T) {
 		{
 			name: "every column type reads the same as in the backfill",
 			statements: []string{
-				`INSERT INTO column_types VALUES (1, -7, 200, 65000, 16777215, 4294967295, 18446744073709551615, b'1', b'10101010',
+				`INSERT INTO column_types VALUES (1, -7, 200, 65000, 16777215, 4294967295, 18446744073709551615, b'1', b'10101010', 300, 3000000000, 4294967301,
 					12345.60, 1234567890.0123456789, 1.5, 0.1, 'ab ', 'héllo', 'héllo', 'héllo', 'héllo', '',
 					0x0102, 0x0102, 0xff00, 'high', 'a,c', 'é', '2024-01-02', '-12:34:56.789', 2024,
 					'2024-01-02 03:04:05.123456', '2024-01-02 03:04:05.123456', ST_GeomFromText('POINT(1 2)'))`,

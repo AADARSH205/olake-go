@@ -79,6 +79,8 @@ func allTypeColumns() []fixtureColumn {
 			value: float64(2.718281828), want: float64(2.718281828)},
 		{name: "c_bit", columnType: mysql.MYSQL_TYPE_BIT, columnMeta: 0<<8 | 8, sqlType: "bit(8)",
 			value: int64(5), want: int64(5)},
+		{name: "c_bit_wide", columnType: mysql.MYSQL_TYPE_BIT, columnMeta: 4<<8 | 1, sqlType: "bit(33)",
+			value: int64(4294967301), want: int64(4294967301)},
 		// go-mysql returns YEAR as int, not int64.
 		{name: "c_year", columnType: mysql.MYSQL_TYPE_YEAR, sqlType: "year(4)",
 			value: 2024, want: 2024},
@@ -305,7 +307,7 @@ func TestResolvedTypesAllTypes(t *testing.T) {
 		"c_int": "INT", "c_int_u": "UNSIGNED INT",
 		"c_bigint": "BIGINT", "c_bigint_u": "UNSIGNED BIGINT",
 		"c_decimal": "decimal(10,2)", "c_float": "FLOAT", "c_double": "DOUBLE",
-		"c_bit": "BIT", "c_year": "YEAR", "c_date": "DATE",
+		"c_bit": "BIT(8)", "c_bit_wide": "BIT(33)", "c_year": "YEAR", "c_date": "DATE",
 		"c_datetime": "DATETIME", "c_timestamp": "TIMESTAMP", "c_time": "TIME",
 		"c_char": "CHAR", "c_varchar": "VARCHAR", "c_varchar_latin1": "VARCHAR",
 		"c_text": "BLOB", "c_blob": "BLOB", "c_varbinary": "VARCHAR", "c_binary": "CHAR",

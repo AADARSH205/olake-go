@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"bytes"
 	"context"
 	"database/sql/driver"
 	"encoding/binary"
@@ -39,6 +40,7 @@ func mysqlPointWKB(x, y float64) []byte {
 }
 
 func TestDataTypeConverter(t *testing.T) {
+	version10 := 10
 	decimal, err := typeutils.ReformatDecimal(types.DecimalOf(10, 2), "123.45")
 	if err != nil {
 		t.Fatal(err)
@@ -422,6 +424,26 @@ func TestDataTypeConverter(t *testing.T) {
 			value:      "as-is",
 			expected:   "as-is",
 		},
+
+		// ===== bit: big-endian bytes from a SELECT, an int64 with the width in the type from the binlog =====
+		{name: "bit bytes of one byte", columnType: "BIT", value: []byte{0xaa}, expected: int32(170)},
+		{name: "bit bytes of two bytes", columnType: "BIT", value: []byte{0x01, 0x2c}, expected: int32(300)},
+		{name: "bit bytes of three bytes stay int32", columnType: "BIT", value: []byte{0xff, 0xff, 0xff}, expected: int32(16777215)},
+		{name: "bit bytes of four bytes are int64", columnType: "BIT", value: []byte{0xb2, 0xd0, 0x5e, 0x00}, expected: int64(3000000000)},
+		{name: "small bit bytes of four bytes are int64", columnType: "BIT", value: []byte{0, 0, 0, 5}, expected: int64(5)},
+		{name: "bit bytes of eight bytes", columnType: "BIT", value: []byte{0, 0, 0, 1, 0, 0, 0, 5}, expected: int64(4294967301)},
+		// TODO: olake has no uint64 data type, so BIT(64) past MaxInt64 stays wrapped
+		{name: "bit bytes above max int64", columnType: "BIT", value: bytes.Repeat([]byte{0xff}, 8), expected: int64(-1)},
+		{name: "bit bytes past eight bytes", columnType: "BIT", value: make([]byte, 9), wantErr: true},
+		{name: "binlog bit of 24 bits stays int32", columnType: "BIT(24)", value: int64(16777215), expected: int32(16777215)},
+		{name: "binlog bit of 25 bits is int64", columnType: "BIT(25)", value: int64(5), expected: int64(5)},
+		{name: "binlog bit of 32 bits", columnType: "BIT(32)", value: int64(3000000000), expected: int64(3000000000)},
+		{name: "binlog bit of 64 bits", columnType: "BIT(64)", value: int64(4294967301), expected: int64(4294967301)},
+		{name: "binlog bit without a width", columnType: "BIT", value: int64(5), wantErr: true},
+		// v10 and below keep every BIT column int32, and the binlog value cut off
+		{name: "binlog bit of 32 bits at version 10", columnType: "BIT(32)", value: int64(3000000000), stateVersion: &version10, expected: int32(-1294967296)},
+		{name: "bit bytes that fit int32 at version 10", columnType: "BIT", value: []byte{0, 0, 0, 5}, stateVersion: &version10, expected: int32(5)},
+		{name: "bit bytes that do not fit int32 at version 10", columnType: "BIT", value: []byte{0xb2, 0xd0, 0x5e, 0x00}, stateVersion: &version10, wantErr: true},
 
 		// ===== errors =====
 		{

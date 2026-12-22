@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -105,6 +106,19 @@ func ReformatValue(dataType types.DataType, v any) (any, error) {
 	}
 }
 
+// ReformatOperand returns v, a cursor or a filter value, in the form the values of a dataType column compare with.
+// A number for an int32 column stays an int64: some sources discover a wider column as int32, such as MySQL
+// INT UNSIGNED, and its values are read as int64.
+func ReformatOperand(dataType types.DataType, v any) (any, error) {
+	if dataType == types.Int32 {
+		switch v.(type) {
+		case int, int64, uint, uint32, uint64, float32, float64, json.Number:
+			return ReformatInt64(v)
+		}
+	}
+	return ReformatValue(dataType, v)
+}
+
 // ParseFilterValue parses v into dataType strictly and returns the typed value.
 // For timestamp types, an unparseable string always returns an error
 // ReformatValue which silently falls back to epoch when isTimestampInDB=true).
@@ -118,7 +132,7 @@ func ParseFilterValue(dataType types.DataType, v any) (any, error) {
 	case types.BigDecimal:
 		return ReformatValue(types.BigDecimal, v)
 	default:
-		value, err := ReformatValue(dataType, v)
+		value, err := ReformatOperand(dataType, v)
 		hexValue, isString := v.(string)
 		if _, isBinary := value.([]byte); isBinary && isString && utils.IsBinarySupported() {
 			if value, err = DecodeBinary(hexValue); err != nil {
@@ -417,12 +431,11 @@ func ReformatInt64(v any) (int64, error) {
 func ReformatInt32(v any) (int32, error) {
 	switch v := v.(type) {
 	case float32:
-		return int32(v), nil
+		return narrowToInt32(v)
 	case float64:
-		return int32(v), nil
+		return narrowToInt32(v)
 	case int:
-		//nolint:gosec // G115: converting int to int32 is safe for expected ranges
-		return int32(v), nil
+		return narrowToInt32(v)
 	case int8:
 		return int32(v), nil
 	case int16:
@@ -430,21 +443,17 @@ func ReformatInt32(v any) (int32, error) {
 	case int32:
 		return v, nil
 	case int64:
-		//nolint:gosec // G115: converting int64 to int32 is safe for expected ranges
-		return int32(v), nil
+		return narrowToInt32(v)
 	case uint:
-		//nolint:gosec // G115: converting uint to int32 is safe for expected ranges
-		return int32(v), nil
+		return narrowToInt32(v)
 	case uint8:
 		return int32(v), nil
 	case uint16:
 		return int32(v), nil
 	case uint32:
-		//nolint:gosec // G115: converting uint32 to int32 is safe for expected ranges
-		return int32(v), nil
+		return narrowToInt32(v)
 	case uint64:
-		//nolint:gosec // G115: converting uint64 to int32 is safe for expected ranges
-		return int32(v), nil
+		return narrowToInt32(v)
 	case bool:
 		if v {
 			return int32(1), nil
@@ -461,8 +470,7 @@ func ReformatInt32(v any) (int32, error) {
 		if err != nil {
 			return 0, err
 		}
-		//nolint:gosec // G115: value range checked by parse and conversion
-		return int32(intValue), nil
+		return narrowToInt32(intValue)
 	case []uint8:
 		if len(v) == 1 {
 			return int32(v[0]), nil
@@ -473,6 +481,17 @@ func ReformatInt32(v any) (int32, error) {
 	}
 
 	return int32(0), fmt.Errorf("failed to change %v (type:%T) to int32", v, v)
+}
+
+// narrowToInt32 returns v as an int32, dropping any fraction. A v that int32 cannot hold is an error from state
+// version 11 on; older state cuts it off.
+func narrowToInt32[T int | int64 | uint | uint32 | uint64 | float32 | float64](v T) (int32, error) {
+	// NaN is outside every range, so it is rejected too
+	inRange := float64(v) > math.MinInt32-1 && float64(v) < math.MaxInt32+1
+	if !inRange && utils.IsExactIntSupported() {
+		return 0, fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", v, v)
+	}
+	return int32(v), nil
 }
 
 func ReformatFloat64(v interface{}) (float64, error) {

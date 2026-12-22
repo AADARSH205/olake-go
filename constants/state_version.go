@@ -58,13 +58,18 @@ import (
 //     * Values and decimal cursors keep the column's exact digits and scale.
 //     * Older state keeps those columns as Float64 so existing destination columns do not change type.
 //
-//   - Version 10: (Current Version) MySQL TIMESTAMP is read in UTC; DATE and DATETIME map to Date and DateTime, with no zone.
+//   - Version 10: MySQL TIMESTAMP is read in UTC; DATE and DATETIME map to Date and DateTime, with no zone.
 //     * MySQL TIMESTAMP is read as its UTC instant: the session runs at time_zone '+00:00' (a time_zone or loc
 //       in jdbc_url_params is ignored) and the binlog is formatted in UTC.
 //     * MySQL DATE maps to Date and DATETIME to DateTime, where both were Timestamp: in Iceberg a date and a
 //       timestamp without zone, in Parquet a DATE and a TIMESTAMP with isAdjustedToUTC=false.
 //     * Every driver: the arrow writer's day and hour partition values of a timestamptz round down before 1970
 //       and no longer saturate outside 1677-2262, as Iceberg counts them.
+//
+//   - Version 11: (Current Version) A number an int32 column cannot hold is an error, and wide MySQL BIT columns are read as Int64.
+//     * Every driver: earlier a number outside the int32 range was cut off to a wrong value, with no error.
+//     * MySQL BIT wider than 24 bits is read as Int64, where it was Int32.
+//     * Older state keeps both previous behaviors so existing destination columns do not change type.
 
 var (
 	// LatestStateVersion is the current version of the state file format.

@@ -1364,7 +1364,7 @@ func IncrementalValueFormatter(ctx context.Context, cursorField, argumentPlaceho
 	}
 
 	isTimestamp := strings.Contains(string(datatype), "timestamp")
-	formattedValue, err := typeutils.ReformatValue(datatype, lastCursorValue)
+	formattedValue, err := typeutils.ReformatOperand(datatype, lastCursorValue)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to reformat value %v of type %T: %w", lastCursorValue, lastCursorValue, err)
 	}

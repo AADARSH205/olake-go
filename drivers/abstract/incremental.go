@@ -177,7 +177,7 @@ func ReformatCursorValue(cursorField string, cursorValue any, stream types.Strea
 	if err != nil {
 		return nil, err
 	}
-	return typeutils.ReformatValue(cursorColType, cursorValue)
+	return typeutils.ReformatOperand(cursorColType, cursorValue)
 }
 
 // DecodeCursorValue returns the value a cursor's state entry stands for, given the cursor column's

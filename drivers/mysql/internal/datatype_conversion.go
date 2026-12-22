@@ -2,12 +2,18 @@ package driver
 
 import (
 	"database/sql"
+	"fmt"
+	"math"
 	"slices"
+	"strings"
 
 	"github.com/datazip-inc/olake/types"
 	"github.com/datazip-inc/olake/utils"
 	"github.com/datazip-inc/olake/utils/typeutils"
 )
+
+// maxInt32BitWidth is the widest BIT column carried as int32: 3 bytes
+const maxInt32BitWidth = 24
 
 // mysqlTypeToDataTypes returns the mapping of MySQL data types to internal data types for the state
 // version this sync is pinned at
@@ -102,6 +108,45 @@ func resolveColumnType(dataType string, dataMaxLength, precision, scale sql.Null
 	default:
 		return types.FixedBinaryOf(int(dataMaxLength.Int64))
 	}
+}
+
+// bitType returns the type the values of a BIT column of width bits are read as: int64 when MySQL stores it in 4 or
+// more bytes, int32 otherwise. The byte count decides, as a SELECT returns the stored bytes without the declared width.
+// Older state reads every BIT column as int32. Discover never reads the state, so it reports int32 at every width,
+// as it does for INT UNSIGNED, and the writers widen the column from its values.
+func bitType(width int64) types.DataType {
+	if width > maxInt32BitWidth && utils.IsExactIntSupported() {
+		return types.Int64
+	}
+	return types.Int32
+}
+
+// reformatBit returns a BIT value as a number: a SELECT returns it as big-endian bytes, the binlog as an int64
+// with its width in columnType, such as BIT(32).
+// TODO: olake has no uint64 data type, so BIT(64) above MaxInt64 stays wrapped negative.
+func reformatBit(value any, columnType string) (any, error) {
+	raw, isBytes := value.([]byte)
+	if !isBytes {
+		var width int64
+		if _, err := fmt.Sscanf(strings.ToLower(columnType), "bit(%d)", &width); err != nil {
+			return nil, fmt.Errorf("failed to read the width of column type %s: %w", columnType, err)
+		}
+		return typeutils.ReformatValue(bitType(width), value)
+	}
+
+	if len(raw) > 8 {
+		return nil, fmt.Errorf("failed to read a BIT value of %d bytes", len(raw))
+	}
+	var number uint64
+	for _, b := range raw {
+		number = number<<8 | uint64(b)
+	}
+	olakeType := bitType(int64(len(raw)) * 8)
+	// Older state could not read these bytes at all, so a number too big for its int32 column fails, never wraps
+	if olakeType == types.Int32 && number > math.MaxInt32 {
+		return nil, fmt.Errorf("BIT value %d does not fit the int32 column this job's state version keeps", number)
+	}
+	return typeutils.ReformatValue(olakeType, int64(number))
 }
 
 // mysqlColumnTypeName names a DECIMAL column by its precision and scale, so its values read as a decimal.

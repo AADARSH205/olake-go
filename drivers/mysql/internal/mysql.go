@@ -283,6 +283,10 @@ func (m *MySQL) dataTypeConverter(value interface{}, columnType string) (interfa
 		}
 	}
 
+	if strings.HasPrefix(strings.ToLower(columnType), "bit") {
+		return reformatBit(value, columnType)
+	}
+
 	// The go-mysql binlog parser always returns integer values as their signed Go equivalents
 	// (int8, int16, int32, int64) regardless of the MySQL UNSIGNED flag, sign-extending anything
 	// with the high bit set. Masking the value back to the column's storage width undoes that:

@@ -428,6 +428,7 @@ func TestReformatCursorValue(t *testing.T) {
 	stream.UpsertField("id", types.Int64, false, false)
 	stream.UpsertField("updated_at", types.TimestampNano, false, false)
 	stream.UpsertField("token", types.Binary, false, false)
+	stream.UpsertField("visits", types.Int32, false, false)
 
 	testCases := []struct {
 		name        string
@@ -447,6 +448,12 @@ func TestReformatCursorValue(t *testing.T) {
 			cursorField: "id",
 			stateValue:  float64(42),
 			want:        int64(42),
+		},
+		{
+			name:        "a cursor past int32 on a column discovered as int32 keeps its value",
+			cursorField: "visits",
+			stateValue:  float64(3000000000),
+			want:        int64(3000000000),
 		},
 		{
 			name:        "a saved timestamp becomes the time it was saved from",

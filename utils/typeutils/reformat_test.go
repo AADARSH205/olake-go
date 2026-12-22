@@ -679,6 +679,37 @@ func TestReformatValue(t *testing.T) {
 	}
 }
 
+// TestReformatOperand tests the ReformatOperand function
+func TestReformatOperand(t *testing.T) {
+	testCases := []struct {
+		name     string
+		dataType types.DataType
+		value    any
+		expected any
+		wantErr  string
+	}{
+		{name: "an int64 past int32 keeps its value", dataType: types.Int32, value: int64(3000000000), expected: int64(3000000000)},
+		{name: "a uint32 past int32 keeps its value", dataType: types.Int32, value: uint32(3000000000), expected: int64(3000000000)},
+		{name: "a float64 read back from state keeps its value", dataType: types.Int32, value: float64(3000000000), expected: int64(3000000000)},
+		{name: "a json number past int32 keeps its value", dataType: types.Int32, value: json.Number("3000000000"), expected: int64(3000000000)},
+		{name: "a single byte is still a number", dataType: types.Int32, value: []byte{5}, expected: int32(5)},
+		{name: "text that is no number fails", dataType: types.Int32, value: "abc", wantErr: "failed to change string abc to int32"},
+		{name: "any other type reformats as its values do", dataType: types.String, value: int64(5), expected: "5"},
+		{name: "null stays null", dataType: types.Int32, value: nil, expected: nil},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := ReformatOperand(tc.dataType, tc.value)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, result)
+		})
+	}
+}
+
 // TestParseFilterValue tests the ParseFilterValue function
 func TestParseFilterValue(t *testing.T) {
 	tests := []struct {
@@ -688,6 +719,13 @@ func TestParseFilterValue(t *testing.T) {
 		expected    any
 		expectedErr error
 	}{
+		// ===== numbers =====
+		{
+			name:     "a number past int32 on an int32 column keeps its value",
+			dataType: types.Int32,
+			value:    float64(3000000000),
+			expected: int64(3000000000),
+		},
 		// ===== Date and DateTime strict parsing =====
 		{
 			name:     "date filter",
@@ -2097,11 +2135,14 @@ func TestReformatInt64(t *testing.T) {
 
 // TestReformatInt32 tests the ReformatInt32 function
 func TestReformatInt32(t *testing.T) {
+	version10 := 10
 	tests := []struct {
-		name        string
-		v           any
-		expected    int32
-		expectedErr error
+		name string
+		v    any
+		// stateVersion overrides constants.LoadedStateVersion; nil means the latest.
+		stateVersion *int
+		expected     int32
+		expectedErr  error
 	}{
 		// ===== float =====
 		{
@@ -2130,12 +2171,6 @@ func TestReformatInt32(t *testing.T) {
 		},
 
 		// ===== signed ints =====
-		{
-			name:        "int",
-			v:           int(math.MaxInt),
-			expected:    int32(-1),
-			expectedErr: nil,
-		},
 		{
 			name:        "int8 max",
 			v:           int8(math.MaxInt8),
@@ -2172,26 +2207,8 @@ func TestReformatInt32(t *testing.T) {
 			expected:    int32(math.MinInt32),
 			expectedErr: nil,
 		},
-		{
-			name:        "int64 max",
-			v:           int64(math.MaxInt64),
-			expected:    int32(-1),
-			expectedErr: nil,
-		},
-		{
-			name:        "int64 min",
-			v:           int64(math.MinInt64),
-			expected:    int32(0),
-			expectedErr: nil,
-		},
 
 		// ===== unsigned ints =====
-		{
-			name:        "uint",
-			v:           uint(math.MaxInt),
-			expected:    int32(-1),
-			expectedErr: nil,
-		},
 		{
 			name:        "uint8 max",
 			v:           uint8(math.MaxUint8),
@@ -2211,22 +2228,141 @@ func TestReformatInt32(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			name:        "uint32 max",
-			v:           uint32(math.MaxUint32),
-			expected:    int32(-1),
-			expectedErr: nil,
-		},
-		{
 			name:        "uint64",
 			v:           uint64(999),
 			expected:    int32(999),
 			expectedErr: nil,
 		},
+
+		// ===== numbers int32 cannot hold: an error from state version 11, cut off on older state =====
 		{
-			name:        "uint64 max",
+			name:        "int max is out of range",
+			v:           int(math.MaxInt),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", int(math.MaxInt), int(math.MaxInt)),
+		},
+		{
+			name:         "int max is cut off at version 10",
+			v:            int(math.MaxInt),
+			stateVersion: &version10,
+			expected:     -1,
+		},
+		{
+			name:        "int64 max is out of range",
+			v:           int64(math.MaxInt64),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", int64(math.MaxInt64), int64(math.MaxInt64)),
+		},
+		{
+			name:         "int64 max is cut off at version 10",
+			v:            int64(math.MaxInt64),
+			stateVersion: &version10,
+			expected:     -1,
+		},
+		{
+			name:        "int64 min is out of range",
+			v:           int64(math.MinInt64),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", int64(math.MinInt64), int64(math.MinInt64)),
+		},
+		{
+			name:         "int64 min is cut off at version 10",
+			v:            int64(math.MinInt64),
+			stateVersion: &version10,
+			expected:     0,
+		},
+		{
+			name:        "int64 above max int32 is out of range",
+			v:           int64(math.MaxInt32 + 1),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", int64(math.MaxInt32+1), int64(math.MaxInt32+1)),
+		},
+		{
+			name:         "int64 above max int32 is cut off at version 10",
+			v:            int64(math.MaxInt32 + 1),
+			stateVersion: &version10,
+			expected:     math.MinInt32,
+		},
+		{
+			name:        "int64 below min int32 is out of range",
+			v:           int64(math.MinInt32 - 1),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", int64(math.MinInt32-1), int64(math.MinInt32-1)),
+		},
+		{
+			name:         "int64 below min int32 is cut off at version 10",
+			v:            int64(math.MinInt32 - 1),
+			stateVersion: &version10,
+			expected:     math.MaxInt32,
+		},
+		{
+			name:        "uint max int is out of range",
+			v:           uint(math.MaxInt),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", uint(math.MaxInt), uint(math.MaxInt)),
+		},
+		{
+			name:         "uint max int is cut off at version 10",
+			v:            uint(math.MaxInt),
+			stateVersion: &version10,
+			expected:     -1,
+		},
+		{
+			name:        "uint32 max is out of range",
+			v:           uint32(math.MaxUint32),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", uint32(math.MaxUint32), uint32(math.MaxUint32)),
+		},
+		{
+			name:         "uint32 max is cut off at version 10",
+			v:            uint32(math.MaxUint32),
+			stateVersion: &version10,
+			expected:     -1,
+		},
+		{
+			name:        "uint64 max is out of range",
 			v:           uint64(math.MaxUint64),
-			expected:    int32(-1),
-			expectedErr: nil,
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", uint64(math.MaxUint64), uint64(math.MaxUint64)),
+		},
+		{
+			name:         "uint64 max is cut off at version 10",
+			v:            uint64(math.MaxUint64),
+			stateVersion: &version10,
+			expected:     -1,
+		},
+		{
+			name:        "json number out of range",
+			v:           json.Number("2147483648"),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", int64(2147483648), int64(2147483648)),
+		},
+		{
+			name:         "json number is cut off at version 10",
+			v:            json.Number("2147483648"),
+			stateVersion: &version10,
+			expected:     math.MinInt32,
+		},
+		{
+			name:        "float64 out of range",
+			v:           float64(3e9),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", float64(3e9), float64(3e9)),
+		},
+		{
+			name:        "float64 NaN is out of range",
+			v:           math.NaN(),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", math.NaN(), math.NaN()),
+		},
+		{
+			name:        "float32 out of range",
+			v:           float32(-3e9),
+			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32: value out of range", float32(-3e9), float32(-3e9)),
+		},
+		{
+			name:     "int64 at max int32",
+			v:        int64(math.MaxInt32),
+			expected: math.MaxInt32,
+		},
+		{
+			name:     "int64 at min int32",
+			v:        int64(math.MinInt32),
+			expected: math.MinInt32,
+		},
+		{
+			name:     "float64 fraction above max int32 is dropped",
+			v:        float64(math.MaxInt32) + 0.9,
+			expected: math.MaxInt32,
 		},
 
 		// ===== bool =====
@@ -2285,12 +2421,6 @@ func TestReformatInt32(t *testing.T) {
 		{
 			name:        "json number min int32",
 			v:           json.Number(strconv.FormatInt(math.MinInt32, 10)),
-			expected:    int32(math.MinInt32),
-			expectedErr: nil,
-		},
-		{
-			name:        "json number overflow",
-			v:           json.Number(strconv.FormatInt(math.MaxInt32+1, 10)),
 			expected:    int32(math.MinInt32),
 			expectedErr: nil,
 		},
@@ -2368,8 +2498,17 @@ func TestReformatInt32(t *testing.T) {
 			expectedErr: fmt.Errorf("failed to change %v (type:%T) to int32", nil, nil),
 		},
 	}
+
+	old := constants.LoadedStateVersion
+	t.Cleanup(func() { constants.LoadedStateVersion = old })
+
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			constants.LoadedStateVersion = constants.LatestStateVersion
+			if tc.stateVersion != nil {
+				constants.LoadedStateVersion = *tc.stateVersion
+			}
+
 			result, err := ReformatInt32(tc.v)
 
 			if tc.expectedErr != nil {
