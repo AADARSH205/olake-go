@@ -38,6 +38,14 @@
           "default": false,
           "title": "Enable Arrow Writes",
           "description": "Enable Apache Arrow-based Writer for Iceberg"
+        },
+        "write_properties": {
+          "type": "object",
+          "title": "Write Properties",
+          "description": "Iceberg write properties applied to every table, for example write.parquet.row-group-size-bytes or write.parquet.compression-codec. Parquet layout limits of the legacy writer, in bytes (0 turns one off): olake.write.parquet.page-check-bytes (default 524288), olake.write.parquet.large-row-bytes (default 32768), olake.write.parquet.row-group-max-large-row-bytes (default 536870912), olake.write.parquet.row-group-max-uncompressed-bytes (default 1073741824). A property set on the table itself takes precedence.",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": [
