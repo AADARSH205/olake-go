@@ -21,27 +21,19 @@ var (
 	trans    ut.Translator
 )
 
-func translateError(err error) (errs []string) {
-	trans, _ := uni.GetTranslator("en")
-
-	if err == nil {
-		return nil
-	}
-	validatorErrs := err.(validator.ValidationErrors)
-	for _, e := range validatorErrs {
-		translatedErr := errors.New(e.Translate(trans))
-		errs = append(errs, translatedErr.Error())
-	}
-
-	return errs
-}
-
 func Validate[T any](structure T) error {
-	if err := validate.Struct(structure); err != nil {
-		return errors.New(strings.Join(translateError(err), "; "))
+	err := validate.Struct(structure)
+	fieldErrors, ok := err.(validator.ValidationErrors)
+	if !ok {
+		// Struct returns nil on success or InvalidValidationError for non-struct inputs.
+		return err
 	}
 
-	return nil
+	messages := make([]string, 0, len(fieldErrors))
+	for _, field := range fieldErrors {
+		messages = append(messages, field.Translate(trans))
+	}
+	return errors.New(strings.Join(messages, "; "))
 }
 
 const (
