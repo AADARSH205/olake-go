@@ -10,9 +10,10 @@ if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
     --jq '.[].filename')
   while read -r pattern; do
     [ -n "$pattern" ] || continue
-    for file in $files; do
+    while IFS= read -r file; do
+      [ -n "$file" ] || continue
       case "$file" in $pattern) match=true; break 2 ;; esac
-    done
+    done <<<"$files"
   done
 fi
 echo "$match"
